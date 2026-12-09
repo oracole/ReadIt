@@ -15,3 +15,8 @@ local.properties
 # 词典数据，放 Release 附件，不进仓库
 *.db
 *.csv
+
+# 本地协作文档，不进仓库
+AGENTS.md
+refactor-plan.md
+Vibe Coding Tips.md
