@@ -15,8 +15,16 @@ local.properties
 # 词典数据，放 Release 附件，不进仓库
 *.db
 *.csv
+# 例外：导入解析器的回归测试样例必须进仓库，否则 clone 下来测试跑不了
+!app/src/test/resources/vocab/*.csv
 
 # 本地协作文档，不进仓库
 AGENTS.md
 refactor-plan.md
 Vibe Coding Tips.md
+
+# 本地目录，不进仓库
+.zcode/
+比赛相关/
+docs/
+tools/

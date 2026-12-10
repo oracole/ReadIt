@@ -37,7 +37,9 @@ object Prompt {
 base 的写法：填「在这句话里，这个词实际属于哪个词」的原形。
 它和形态还原不是一回事 —— found 在这句里是「建立」就填 found，
 是「找到」才填 find。rose 当玫瑰用就填 rose，当 rise 的过去式才填 rise。
-专有名词与人名保留原有大小写，不要转小写。
+base 的大小写
+按照英语规则，需要大写的则保留大写，比如 Jack、GitHub、Android
+其它词一律小写，词在句子中的位置不影响大小写判断
 这个词本身就是原形时，base 与单词相同。
 
 dict_gloss 的写法：像词典条目那样给这个词的通用释义，一行一个词性，
@@ -63,14 +65,22 @@ dict_gloss：这个词组本身的通用义，像词典条目，格式「词性�
 
 输出 json（严格遵守，不要增删字段）：
 {
-  "base": "这个词组本身，保留原有大小写",
+  "base": "这个词组的原形，保留原有大小写",
   "sense_here": "整个词组在这句话里的意思",
   "common": ["该词组的其他常见含义1", "该词组的其他常见含义2"],
   "pos": "整体词性，如 n. / adj. / phr.",
   "note": "用法或搭配提示，可为空字符串",
   "dict_gloss": "这个词组的词典式释义",
   "confidence": "high 或 low"
-}"""
+}
+
+base 的写法：填这个词组的原形，动词要还原成原形，后面的介词或副词保持不变。
+gave up 填 give up，took care of 填 take care of，was looking forward to 填 look forward to。
+这个词组本身就是原形时，比如 quantum computing，base 与它相同。
+
+base 的大小写
+按照英语规则，需要大写的则保留大写，比如 GitHub Actions、Oxford University
+其它词一律小写，词在句子中的位置不影响大小写判断"""
 
     const val ROOT_SYSTEM = RULES + """
 

@@ -61,7 +61,11 @@ fun ShelfScreen(
     onRename: (Article, String) -> Unit,
     onDelete: (Article) -> Unit,
     onFavoriteBatch: (Set<Long>, Boolean) -> Unit,
-    onDeleteBatch: (Set<Long>) -> Unit
+    onDeleteBatch: (Set<Long>) -> Unit,
+    // 多选状态由外层持有，底栏要在dock和操作条之间二选一，只有外层知道
+    selecting: Boolean = false,
+    onSelectingChange: (Boolean) -> Unit = {},
+    selected: MutableList<Long> = mutableStateListOf()
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     var menuTarget by remember { mutableStateOf<Article?>(null) }
@@ -69,12 +73,7 @@ fun ShelfScreen(
     var deleteTarget by remember { mutableStateOf<Article?>(null) }
     var onlyFavorite by rememberSaveable { mutableStateOf(false) }
 
-    // 多选
-    var selecting by remember { mutableStateOf(false) }
-    val selected = remember { mutableStateListOf<Long>() }
-    var confirmBatchDelete by remember { mutableStateOf(false) }
-
-    fun exitSelect() { selecting = false; selected.clear() }
+    fun exitSelect() { onSelectingChange(false); selected.clear() }
 
 
     androidx.activity.compose.BackHandler(enabled = selecting) { exitSelect() }
@@ -103,55 +102,6 @@ fun ShelfScreen(
                 )
             } else {
                 MediumTopAppBar(title = { Text("书架") }, scrollBehavior = scrollBehavior)
-            }
-        },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = selecting,
-                enter = expandVertically(
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow),
-                    expandFrom = Alignment.Bottom
-                ) + fadeIn(),
-                exit = shrinkVertically(
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow),
-                    shrinkTowards = Alignment.Bottom
-                ) + fadeOut()
-            ) {
-                Surface(tonalElevation = 3.dp) {
-                    Row(
-                        Modifier.fillMaxWidth().navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val cp = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
-                        FilledTonalButton(
-                            onClick = { onFavoriteBatch(selected.toSet(), true) },
-                            enabled = selected.isNotEmpty(),
-                            modifier = Modifier.weight(1f),
-                            contentPadding = cp
-                        ) { Text("收藏", maxLines = 1, softWrap = false,
-                            style = MaterialTheme.typography.labelLarge) }
-                        FilledTonalButton(
-                            onClick = { onFavoriteBatch(selected.toSet(), false) },
-                            enabled = selected.isNotEmpty(),
-                            modifier = Modifier.weight(1f),
-                            contentPadding = cp
-                        ) { Text("取消收藏", maxLines = 1, softWrap = false,
-                            style = MaterialTheme.typography.labelLarge) }
-                        OutlinedButton(
-                            onClick = { confirmBatchDelete = true },
-                            enabled = selected.isNotEmpty(),
-                            modifier = Modifier.weight(1f),
-                            contentPadding = cp,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
-                        ) { Text("删除", maxLines = 1, softWrap = false,
-                            style = MaterialTheme.typography.labelLarge) }
-                    }
-                }
             }
         },
         floatingActionButton = {
@@ -275,7 +225,7 @@ fun ShelfScreen(
             onSelect = {
                 menuTarget = null
                 exitSelect()
-                selecting = true
+                onSelectingChange(true)
                 selected.add(target.id)
             }
         )
@@ -289,23 +239,6 @@ fun ShelfScreen(
         )
     }
 
-    if (confirmBatchDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmBatchDelete = false },
-            title = { Text("删除这 ${selected.size} 篇文章？") },
-            text = { Text("删除后无法恢复。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onDeleteBatch(selected.toSet())
-                    confirmBatchDelete = false
-                    exitSelect()
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmBatchDelete = false }) { Text("取消") }
-            }
-        )
-    }
 
     deleteTarget?.let { target ->
         AlertDialog(
@@ -572,5 +505,77 @@ private fun EmptyShelf(onImport: () -> Unit, onPaste: () -> Unit, modifier: Modi
         ) { Text("选择 TXT 文件") }
         Spacer(Modifier.height(4.dp))
         TextButton(onClick = onPaste) { Text("粘贴文本") }
+    }
+}
+
+/**
+ * 书架多选时的底部操作条。替换掉 dock，而不是压在它上面
+ *
+ * 由外层渲染，底栏该显示 dock 还是这个条，只有外层知道
+ */
+@Composable
+fun ShelfSelectionBar(
+    selectedCount: Int,
+    onFavoriteBatch: (Set<Long>, Boolean) -> Unit,
+    onDeleteBatch: () -> Unit,
+    selectedIds: List<Long>
+) {
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除这 $selectedCount 篇文章？") },
+            text = { Text("删除后无法恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteBatch()
+                    confirmDelete = false
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            }
+        )
+    }
+
+    Surface(tonalElevation = 3.dp) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding()
+                .padding(horizontal = 12.dp)
+                .padding(top = 10.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val enabled = selectedCount > 0
+            // 删除单独一行占满宽度，和其它两个拉开，不容易误触
+            OutlinedButton(
+                onClick = { confirmDelete = true },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(vertical = 10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
+                )
+            ) { Text("删除", maxLines = 1, softWrap = false,
+                style = MaterialTheme.typography.labelLarge) }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val cp = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
+                FilledTonalButton(
+                    onClick = { onFavoriteBatch(selectedIds.toSet(), true) },
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = cp
+                ) { Text("收藏", maxLines = 1, softWrap = false,
+                    style = MaterialTheme.typography.labelLarge) }
+                FilledTonalButton(
+                    onClick = { onFavoriteBatch(selectedIds.toSet(), false) },
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = cp
+                ) { Text("取消收藏", maxLines = 1, softWrap = false,
+                    style = MaterialTheme.typography.labelLarge) }
+            }
+        }
     }
 }

@@ -28,7 +28,7 @@ ReadIt 是一个 Android 平台的英文阅读器
 
 ### 示例
 
-当词汇偏学术或由口语中含义引申而来时，词典往往难以给出准确的释义。具体来说，这是一个例子：
+当词汇偏学术或由口语中含义引申而来时，词典往往难以给出准确的释义。这是一个例子：
 
 > English does not have one style. A related issue is register. 
 

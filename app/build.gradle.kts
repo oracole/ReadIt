@@ -14,7 +14,7 @@ android {
         applicationId = "com.oracole.readit"
         minSdk = 33
         targetSdk = 34
-        versionCode = 160
+        versionCode = 162
         versionName = "1.11.1"
     }
 
@@ -51,6 +51,10 @@ android {
         debug {
             // debug 也开启 Compose 的基线优化，手感更接近正式版
             isMinifyEnabled = false
+            // 有 release 签名就用它：覆盖安装手机上同签名的正式包，数据不清零。
+            // 没有就退回 debug 签名，保证别人 clone 下来能直接构建
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
         }
     }
 

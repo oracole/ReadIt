@@ -836,9 +836,48 @@ fun ReaderScreen(
                 val onLongPressAt: (String, Int, Int, String, String) -> Unit = { w, s, e, _, _ ->
                     lookup = null
                     sentenceSel = null
-                    selecting = true
                     wholeSentence = null
-                    picked = listOf(Triple(s, e, w))
+                    if (selecting) {
+                        // 已在选择模式里，长按另一个词是加选，不清掉之前选的
+                        if (picked.none { it.first == s && it.second == e }) {
+                            picked = picked + Triple(s, e, w)
+                        }
+                    } else {
+                        selecting = true
+                        picked = listOf(Triple(s, e, w))
+                    }
+                }
+
+                // 长按后拖动划选。收到一个全文区间，把它覆盖到的词全选上
+                val onDragSelectAt: (Int, Int) -> Unit = { gs, ge ->
+                    if (gs < ge) {
+                        val list = ArrayList<Triple<Int, Int, String>>()
+                        var pi = 0
+                        while (pi < paraList.size) {
+                            val (ptext, pstart) = paraList[pi]
+                            val pend = pstart + ptext.length
+                            if (pend <= gs || pstart >= ge) { pi++; continue }
+                            val from = (gs - pstart).coerceIn(0, ptext.length)
+                            val to = (ge - pstart).coerceIn(0, ptext.length)
+                            if (to > from) {
+                                for (t in Tokenizer.tokens(ptext)) {
+                                    if (t.end > from && t.start < to) {
+                                        list.add(
+                                            Triple(pstart + t.start, pstart + t.end, t.text)
+                                        )
+                                    }
+                                }
+                            }
+                            pi++
+                        }
+                        if (list.isNotEmpty()) {
+                            // 累加到已有选区，不覆盖
+                            val merged = LinkedHashMap<Pair<Int, Int>, Triple<Int, Int, String>>()
+                            picked.forEach { merged[it.first to it.second] = it }
+                            list.forEach { merged[it.first to it.second] = it }
+                            picked = merged.values.sortedBy { it.first }
+                        }
+                    }
                 }
 
                 itemsIndexed(paragraphs, key = { i, p -> "${i}_${p.hashCode()}" }) { i, para ->
@@ -858,7 +897,10 @@ fun ReaderScreen(
                         highlightRanges = currentHighlightRanges(),
                         selecting = selecting,
                         onWordClick = onWordClickAt,
-                        onLongPressWord = onLongPressAt
+                        onLongPressWord = onLongPressAt,
+                        // 滑动选中已搁置：传 null 即划选失效，其余多选行为不变。
+                        // 赛后改回 onDragSelectAt 即恢复
+                        onDragSelect = null
                     )
                     Spacer(Modifier.height(paraGap))
                 }
@@ -1312,7 +1354,8 @@ private fun ParagraphBody(
     highlightRanges: List<Pair<Int, Int>>,
     selecting: Boolean,
     onWordClick: (String, Int, Int, String, String) -> Unit,
-    onLongPressWord: (String, Int, Int, String, String) -> Unit
+    onLongPressWord: (String, Int, Int, String, String) -> Unit,
+    onDragSelect: ((Int, Int) -> Unit)? = null
 ) {
     // 本段的已收藏词标注
     //
@@ -1354,6 +1397,8 @@ private fun ParagraphBody(
         highlightRanges = highlightRanges,
         baseOffset = baseOffset,
         onWordClick = onWordClick,
-        onLongPressWord = onLongPressWord
+        onLongPressWord = onLongPressWord,
+        onDragSelect = onDragSelect,
+        selecting = selecting
     )
 }

@@ -63,7 +63,15 @@ fun ParagraphText(
     flashColor: Color = Color.Unspecified,
     baseOffset: Int,
     onWordClick: (word: String, start: Int, end: Int, sentence: String, context: String) -> Unit,
-    onLongPressWord: (word: String, start: Int, end: Int, sentence: String, context: String) -> Unit
+    onLongPressWord: (word: String, start: Int, end: Int, sentence: String, context: String) -> Unit,
+    /**
+     * 长按后拖动，手指划过的范围
+     *
+     * 传的是全文偏移，每次范围变了才回调一次
+     */
+    onDragSelect: ((start: Int, end: Int) -> Unit)? = null,
+    /** 是否已在选择模式。为真时长按阈值缩短，划选更跟手 */
+    selecting: Boolean = false
 ) {
     val words = remember(text) { Tokenizer.tokens(text) }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
@@ -295,12 +303,15 @@ fun ParagraphText(
                     }
                 }
             }
-            .pointerInput(text, baseOffset) {
+            .pointerInput(text, baseOffset, selecting) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val downPos = down.position
                     val slop = viewConfiguration.touchSlop
-                    val timeout = viewConfiguration.longPressTimeoutMillis
+                    // 阅读态用系统长按阈值，四百毫秒左右
+                    // 已经在选择模式里时缩短到两百毫秒，连着划选更跟手
+                    val timeout = if (selecting) 200L
+                    else viewConfiguration.longPressTimeoutMillis
 
                     // 判定：抬起 / 滚动 / 长按
                     val verdict = withTimeoutOrNull(timeout) {
@@ -324,6 +335,32 @@ fun ParagraphText(
                         onLongPressWord(
                             w.text, baseOffset + w.start, baseOffset + w.end, snt1, ctx1
                         )
+
+                        // 长按之后继续跟手指，拖动就是划选
+                        //
+                        // 关键是 consume，不消耗的话这次拖拽会传给 LazyColumn，
+                        // 变成一边选一边滚
+                        if (onDragSelect != null) {
+                            var lastStart = w.start
+                            var lastEnd = w.end
+                            while (true) {
+                                val e = awaitPointerEvent()
+                                val ch = e.changes.firstOrNull { it.id == down.id }
+                                    ?: break
+                                if (!ch.pressed) break
+                                val cur = wordAtPoint(lr, words, ch.position)
+                                if (cur != null) {
+                                    val ns = minOf(w.start, cur.start)
+                                    val ne = maxOf(w.end, cur.end)
+                                    if (ns != lastStart || ne != lastEnd) {
+                                        lastStart = ns
+                                        lastEnd = ne
+                                        onDragSelect(baseOffset + ns, baseOffset + ne)
+                                    }
+                                }
+                                ch.consume()
+                            }
+                        }
                         return@awaitEachGesture
                     }
 

@@ -28,6 +28,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -139,6 +140,9 @@ fun ReadItApp(
 
     // 词汇页多选状态提到这里，底栏要在dock和多选操作条之间二选一，
     // 放在VocabScreen内部的话，两个底栏会叠在一起，或者操作条浮在dock上面
+    // 书架页的多选状态，和词汇页同理
+    var shelfSelecting by remember { mutableStateOf(false) }
+    val shelfSelected = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
     var vocabSelecting by remember { mutableStateOf(false) }
     val vocabSelected = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
     var vocabFilter by remember { mutableStateOf(0) }
@@ -409,8 +413,14 @@ fun ReadItApp(
     // 跟随应用主题的阅读背景要按当前主色现算，这里把种子同步过去
     // 放在组合里而不是设置页里，换主色后阅读页可能已经开着，
     // 必须靠重组把新种子带过去
-    androidx.compose.runtime.LaunchedEffect(appearance.seed) {
-        readerSettings.appSeed = appearance.seed
+    // 应用主色选跟随壁纸时 seed 是 0，这里要换成系统实际取到的主色。
+    // 不换的话阅读背景会退回内置的紫色，和壁纸完全无关
+    val systemPrimary = when {
+        appearance.seed != 0 -> appearance.seed
+        else -> MaterialTheme.colorScheme.primary.toArgb()
+    }
+    androidx.compose.runtime.LaunchedEffect(appearance.seed, systemPrimary) {
+        readerSettings.appSeed = systemPrimary
     }
 
     // 接口地址同步给请求层
@@ -771,12 +781,16 @@ fun ReadItApp(
                         onToggleFavorite = { scope.launch { repo.toggleFavorite(live.id) } },
                         onCollect = { w, ph, tr, sen, form, aiBase ->
                             scope.launch {
-                            // 只有开关打开、且AI给的原形确实不同才归约
-                            // 相同就不必多写一条forms记录
+                                // 只有开关打开才用AI给的原形
+                                //
+                                // 原来这里还有一个 takeIf 把和原文只差大小写的 base 过滤掉，
+                                // 那是个错误。These are 和 these are 被判定相同，base 变成 null，
+                                // 收藏时就回落到原文的写法，display_word 变成大写的 These are
+                                // 归约与否由 collect() 内部判断，这里原样传下去
                                 val b = if (readerSettings.collectByBase) aiBase else null
                                 collectNormalized(
                                     w, ph, tr, sen, live.id, live.title, form,
-                                    base = b?.takeIf { !it.equals(w, ignoreCase = true) }
+                                    base = b
                                 )
                             }
                         },
@@ -972,7 +986,8 @@ fun ReadItApp(
                 // 用spring不用tween，和全局动效一致，位移用不过冲的
                         // 底栏贴屏幕底边，过冲会露出来一截空白
                         AnimatedContent(
-                            targetState = vocabSelecting && index == 1,
+                            targetState = (vocabSelecting && index == 1) ||
+                                (shelfSelecting && index == 0),
                             transitionSpec = {
                                 val sp = spring<androidx.compose.ui.unit.IntOffset>(
                                     dampingRatio = 1f, stiffness = 700f
@@ -985,7 +1000,23 @@ fun ReadItApp(
                             },
                             label = "bottomBar"
                         ) { selectionMode ->
-                            if (selectionMode) {
+                            if (selectionMode && shelfSelecting && index == 0) {
+                                com.oracole.readit.ui.screen.ShelfSelectionBar(
+                                    selectedCount = shelfSelected.size,
+                                    selectedIds = shelfSelected.toList(),
+                                    onFavoriteBatch = { ids, fav ->
+                                        scope.launch { repo.setFavoriteBatch(ids, fav) }
+                                    },
+                                    onDeleteBatch = {
+                                        // 先拷贝再清空：launch 是异步的，协程体执行时
+                                        // 列表已被下面 clear 掉，读活列表会拿到空集合
+                                        val ids = shelfSelected.toSet()
+                                        scope.launch { repo.deleteBatch(ids) }
+                                        shelfSelecting = false
+                                        shelfSelected.clear()
+                                    }
+                                )
+                            } else if (selectionMode) {
                                 VocabSelectionBar(
                                     filter = vocabFilter,
                                     selectedCount = vocabSelected.size,
@@ -1060,6 +1091,12 @@ fun ReadItApp(
                         ) { tab -> when (tab) {
                             0 -> ShelfScreen(
                                 articles = articles,
+                                selecting = shelfSelecting,
+                                onSelectingChange = {
+                                    shelfSelecting = it
+                                    if (!it) shelfSelected.clear()
+                                },
+                                selected = shelfSelected,
                                 learningCount = vocabItems.count { !it.isKnown },
                                 knownCount = vocabItems.count { it.isKnown },
                                 onImportClick = { showImportSheet = true },
