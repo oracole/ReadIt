@@ -32,6 +32,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.windowInsetsTopHeight
@@ -211,18 +212,23 @@ fun VocabScreen(
     Scaffold(
         contentWindowInsets = WindowInsets.statusBars.only(WindowInsetsSides.Top),
         topBar = {
-            if (selecting) {
-                TopAppBar(
-                    title = { Text(if (selected.isEmpty()) "选择单词" else "已选 ${selected.size}") },
-                    navigationIcon = {
+            // 同组件换内容：高度不变，进多选不产生布局位移（词不会跳）
+            MediumTopAppBar(
+                title = {
+                    Text(
+                        if (selecting) (if (selected.isEmpty()) "选择单词" else "已选 ${selected.size}")
+                        else "词汇"
+                    )
+                },
+                navigationIcon = {
+                    if (selecting) {
                         IconButton(onClick = { exitSelect() }) {
                             Icon(Icons.Filled.Close, "退出多选")
                         }
                     }
-                )
-            } else {
-                MediumTopAppBar(title = { Text("词汇") }, scrollBehavior = scrollBehavior)
-            }
+                },
+                scrollBehavior = scrollBehavior
+            )
         },
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
@@ -230,7 +236,8 @@ fun VocabScreen(
             // 收起：一个完整的胶囊输入框
             // 展开：左边输入框（收窄）+ 右边查询按钮（横向展开出来）
             // 两者等高同圆角；按钮出现用 expandHorizontally，宽度是动画出来的
-            if (!selecting) {
+            // 多选时置灰但保留高度：隐藏会让列表上跳约两行
+            Box(Modifier.alpha(if (selecting) 0.4f else 1f)) {
                 val barHeight = 46.dp
                 val barShape = RoundedCornerShape(23.dp)
                 Row(
@@ -247,7 +254,7 @@ fun VocabScreen(
                             )
                             // 带上 shape，否则涟漪是方形、会溢出圆角
                             .clip(barShape)
-                            .clickable(enabled = !searchActive) { searchActive = true }
+                            .clickable(enabled = !searchActive && !selecting) { searchActive = true }
                             .padding(start = 14.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -442,7 +449,7 @@ fun VocabScreen(
                 ) + fadeOut()
             ) {
             Column(Modifier.fillMaxWidth()) {
-            if (!selecting) {
+            Box(Modifier.alpha(if (selecting) 0.4f else 1f)) {
                 SingleChoiceSegmentedButtonRow(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
@@ -453,6 +460,7 @@ fun VocabScreen(
                     ).forEachIndexed { i, label ->
                         SegmentedButton(
                             selected = filter == i,
+                            enabled = !selecting,
                             onClick = { filter = i; onFilterChange(i) },
                             shape = SegmentedButtonDefaults.itemShape(i, 3)
                         ) { Text(label) }

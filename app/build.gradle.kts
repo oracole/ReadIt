@@ -15,7 +15,7 @@ android {
         minSdk = 33
         targetSdk = 34
         versionCode = 162
-        versionName = "1.11.1"
+        versionName = "1.11.2"
     }
 
     // 签名配置从 local.properties 读，那个文件不进仓库。

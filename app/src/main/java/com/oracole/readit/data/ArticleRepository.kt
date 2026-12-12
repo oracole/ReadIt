@@ -77,11 +77,11 @@ class ArticleRepository(
      * 所以包一层，日志永远不该让业务流程崩掉
      */
     private fun logE(msg: String, e: Throwable? = null) {
-        runCatching { logE(msg, e) }
+        runCatching { android.util.Log.e("ArticleRepo", msg, e) }
     }
 
     private fun logI(msg: String) {
-        runCatching { logI(msg) }
+        runCatching { android.util.Log.i("ArticleRepo", msg) }
     }
 
     // ---------------------------------------------------------------- 加载
@@ -217,7 +217,7 @@ class ArticleRepository(
                 )
             }
         }
-        _articles.value = list
+        _articles.value = list.sortedByDescending { it.lastReadAt ?: it.createdAt }
         persist(list)
     }
 

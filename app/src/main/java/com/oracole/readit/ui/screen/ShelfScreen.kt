@@ -1,30 +1,26 @@
 package com.oracole.readit.ui.screen
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Checklist
@@ -33,10 +29,14 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.*
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material.ripple.rememberRipple
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontFamily
@@ -72,6 +72,9 @@ fun ShelfScreen(
     var renameTarget by remember { mutableStateOf<Article?>(null) }
     var deleteTarget by remember { mutableStateOf<Article?>(null) }
     var onlyFavorite by rememberSaveable { mutableStateOf(false) }
+    // 排序：0=最近阅读（仓库默认序）1=导入时间 2=标题
+    var sortMode by rememberSaveable { mutableStateOf(0) }
+    var sortMenu by remember { mutableStateOf(false) }
 
     fun exitSelect() { onSelectingChange(false); selected.clear() }
 
@@ -79,10 +82,6 @@ fun ShelfScreen(
     androidx.activity.compose.BackHandler(enabled = selecting) { exitSelect() }
 
     val favorited = articles.filter { it.isFavorite }
-    val recent = remember(articles) {
-        articles.filter { it.lastReadAt != null }
-            .sortedByDescending { it.lastReadAt }.take(8)
-    }
     val finishedCount = articles.count { it.isFinished || it.progressPercent >= 95 }
 
     Scaffold(
@@ -115,12 +114,13 @@ fun ShelfScreen(
         if (articles.isEmpty()) {
             EmptyShelf(onImportClick, onPaste, Modifier.padding(pad))
         } else {
+            // 收起态顶栏填色区会压到统计条头上：随收起进度补呼吸间距
+            val topGap = (4 + 8 * scrollBehavior.state.collapsedFraction).dp
             Column(
                 Modifier
                     .fillMaxSize()
                     .padding(pad)
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 96.dp)
+                    .padding(top = topGap, start = 16.dp, end = 16.dp)
             ) {
                 StatsBar(
                     articleCount = articles.size,
@@ -129,37 +129,38 @@ fun ShelfScreen(
                     learningCount = learningCount
                 )
 
-                if (recent.isNotEmpty()) {
-                    SectionTitle("最近阅读")
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp)
-                    ) {
-                        items(recent, key = { it.id }) { a -> RecentCard(a) { onOpen(a) } }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
-                        selected = !onlyFavorite,
-                        onClick = { onlyFavorite = false },
-                        label = { Text("全部 ${articles.size}") }
-                    )
-                    FilterChip(
-                        selected = onlyFavorite,
-                        onClick = { onlyFavorite = true },
-                        label = { Text("收藏 ${favorited.size}") }
-                    )
+                    // 全圆pill：选中实底主色、未选中实底灰、无描边、显式涟漪
+                    ShelfFilterChip(!onlyFavorite, "全部") { onlyFavorite = false }
+                    ShelfFilterChip(onlyFavorite, "收藏") { onlyFavorite = true }
+                    Box(Modifier.weight(1f))
+                    Box {
+                        TextButton(onClick = { sortMenu = true }) {
+                            Text(
+                                when (sortMode) { 1 -> "导入时间"; 2 -> "标题"; else -> "最近阅读" },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(Icons.Filled.ArrowDropDown, null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                            DropdownMenuItem(text = { Text("最近阅读") }, onClick = { sortMode = 0; sortMenu = false })
+                            DropdownMenuItem(text = { Text("导入时间") }, onClick = { sortMode = 1; sortMenu = false })
+                            DropdownMenuItem(text = { Text("标题") }, onClick = { sortMode = 2; sortMenu = false })
+                        }
+                    }
                 }
 
                 // 全部 / 收藏切换。和底部 tab、词汇页的筛选保持同一套参数：
                 // 位移宽度三分之一，位移走 spatial 弹簧，透明度走 effects
                 AnimatedContent(
                     targetState = onlyFavorite,
+                    modifier = Modifier.weight(1f),
                     transitionSpec = {
                         val dir = if (targetState) 1 else -1
                         val sp = Motion.spatialNoBounce<androidx.compose.ui.unit.IntOffset>()
@@ -171,27 +172,31 @@ fun ShelfScreen(
                     },
                     label = "shelfFilter"
                 ) { favOnly ->
-                    val list = if (favOnly) favorited else articles
-                    Column {
-                        Text(
-                            if (favOnly) "收藏文章（${list.size}）" else "全部文章（${list.size}）",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp)
-                        )
-                        if (list.isEmpty()) {
-                            Box(
-                                Modifier.fillMaxWidth().height(180.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "还没有收藏的文章",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        } else {
-                            list.forEach { a ->
+                    val base = if (favOnly) favorited else articles
+                    val list = when (sortMode) {
+                        1 -> base.sortedByDescending { it.createdAt }
+                        2 -> base.sortedBy { it.title }
+                        else -> base
+                    }
+                    if (list.isEmpty()) {
+                        Box(
+                            Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "还没有收藏的文章",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        // 懒加载：只组合可见卡片，文章数增长不再拖慢切换
+                        // 底部留白给 FAB，末卡不被压
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 96.dp)
+                        ) {
+                            items(list, key = { it.id }) { a ->
                                 ArticleCard(
                                     a = a,
                                     selecting = selecting,
@@ -255,16 +260,46 @@ fun ShelfScreen(
     }
 }
 
+/**
+ * 书架筛选chip：全圆pill、无描边、显式涟漪。
+ * material3 1.3 没有新涟漪API（material3-ripple 构件 1.4 才拆分出来），
+ * 旧 rememberRipple 为 ERROR 级废弃但运行可用：显式压制，赛后升 material3>=1.4 换 ripple()。
+ */
+@Suppress("DEPRECATION_ERROR")
 @Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 8.dp)
-    )
+private fun ShelfFilterChip(selected: Boolean, label: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val container = if (selected) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.surfaceVariant
+    val labelColor = if (selected) MaterialTheme.colorScheme.onPrimary
+    else MaterialTheme.colorScheme.onSurfaceVariant
+    val rippleColor = if (selected) MaterialTheme.colorScheme.onPrimary
+    else MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = container,
+        contentColor = labelColor,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(
+                interactionSource = interaction,
+                indication = rememberRipple(bounded = true, color = rippleColor),
+                onClick = onClick
+            )
+    ) {
+        Text(
+            label,
+            Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = labelColor
+        )
+    }
 }
 
+/**
+ * 统计条：三格数字（文章/已读完/收藏）+ 生词胶囊。
+ * 数字只在这一处出现，chip 和列表不再重复报数。
+ */
 @Composable
 private fun StatsBar(
     articleCount: Int,
@@ -274,66 +309,75 @@ private fun StatsBar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
     ) {
         Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                "文章 $articleCount · 已读 $finishedCount · 收藏 $favoriteCount",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                "生词 $learningCount",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
-            )
+            StatCell(articleCount, "文章", Modifier.weight(1f))
+            StatDiv()
+            StatCell(finishedCount, "已读完", Modifier.weight(1f))
+            StatDiv()
+            StatCell(favoriteCount, "收藏", Modifier.weight(1f))
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.MenuBook, null,
+                    Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "$learningCount",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "生词",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun RecentCard(a: Article, onClick: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.width(150.dp).clickable(onClick = onClick)
+private fun StatCell(value: Int, label: String, modifier: Modifier = Modifier) {
+    // weight 均分：窄屏(360dp)也不溢出，三格节奏一致
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(
-                a.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Serif,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                // 用 minHeight 而不是固定 height：固定值在两行文字超过 40dp 时
-                // 会把第二行裁掉一半（字体缩放调大就会遇到）
-                modifier = Modifier.heightIn(min = 40.dp)
-            )
-            Spacer(Modifier.height(6.dp))
-            // 用官方组件，保留 stop indicator
-            //
-            // 那个 4dp 小点是 Material 3 的规定设计，不是 bug：
-            // 当轨道与容器的对比度低于 3:1 时，它是无障碍必需的，
-            // 否则低对比度下看不出轨道到哪里结束
-            // 我们的轨道用 surfaceVariant、卡片用 surface，正是低对比度场景
-            // 所以这个点应该留着
-            LinearProgressIndicator(
-                progress = { a.progress },
-                modifier = Modifier.fillMaxWidth().height(4.dp)
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "${a.progressPercent}% · ${formatWords(a.wordCount)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            "$value",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
+}
+
+@Composable
+private fun StatDiv() {
+    Box(
+        Modifier
+            .width(1.dp)
+            .height(32.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -350,19 +394,37 @@ private fun ArticleCard(
         modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
-            // 上下留 18dp。14dp 时标题的字身几乎贴着卡片边缘
-            // 视觉上显得拥挤；18dp 让文字四周都有呼吸空间
-            // 又不至于高到看起来像空卡片
-            Modifier.padding(start = 16.dp, top = 18.dp, bottom = 18.dp, end = 4.dp),
+            Modifier
+                .height(IntrinsicSize.Min)
+                .padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // 左竖进度条：未读空槽、在读按比例从底填充、读完满槽
+            val fraction = if (a.isFinished || a.progressPercent >= 95) 1f else a.progress
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                if (fraction > 0f) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(fraction)
+                            .align(Alignment.BottomCenter)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
             if (selecting) {
                 Checkbox(checked = checked, onCheckedChange = { onClick() })
                 Spacer(Modifier.width(2.dp))
             }
             Column(Modifier.weight(1f)) {
                 // 两行：文章标题通常比词组长得多，一行几乎必然截断
-                // 列表里不做滚动，一屏几十个标题同时滚会像故障，也干扰扫读
                 Text(
                     a.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -533,9 +595,7 @@ fun ShelfSelectionBar(
                     confirmDelete = false
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
-            }
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
         )
     }
 

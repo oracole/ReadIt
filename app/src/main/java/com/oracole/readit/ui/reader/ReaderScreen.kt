@@ -56,6 +56,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.oracole.readit.data.Article
@@ -140,11 +142,25 @@ fun ReaderScreen(
     // AI解析，只在整句卡片里用
     var explaining by remember { mutableStateOf(false) }
     var explainResult by remember { mutableStateOf<com.oracole.readit.data.ai.ExplainResult?>(null) }
+    // 拖选手势进行中：期间顶栏冻结，不允许任何布局位移
+    // 否则手指还按着正文就被顶下去，手指下的词会跑掉
+    var dragActive by remember { mutableStateOf(false) }
+    // 拖开始时的顶栏模式快照（当时是否已在选择模式）
+    var dragFrozenSelecting by remember { mutableStateOf(false) }
+    // 拖开始时的选区底：拖拽区间对它做异或，划回即取消
+    var dragBaseline by remember { mutableStateOf<List<Triple<Int, Int, String>>>(emptyList()) }
+    // 顶栏实测高度与按下时的冻结值：拖拽期间钉住外框，正文不被带着位移
+    val density = LocalDensity.current
+    var barHeightNow by remember { mutableStateOf(0.dp) }
+    var barHeightFrozen by remember { mutableStateOf(0.dp) }
 
     fun exitSelection() {
         selecting = false
         picked = emptyList()
         wholeSentence = null
+        dragActive = false
+        dragBaseline = emptyList()
+        barHeightFrozen = 0.dp
     }
 
     BackHandler(enabled = selecting) { exitSelection() }
@@ -654,9 +670,19 @@ fun ReaderScreen(
                 // 多选时用操作条替换标题栏，它参与布局，正文被真实顶下去
                 // 不会盖住第一行，AnimatedContent负责把高度过渡做平滑
                 AnimatedContent(
-                    targetState = selecting,
+                    // 拖拽期间冻结在按下时的快照：换栏会改高度，
+                    // 手指还按着时的任何位移都会毁掉拖选
+                    targetState = if (dragActive) dragFrozenSelecting else selecting,
                     transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) },
-                    label = "readerTopBar"
+                    label = "readerTopBar",
+                    // 平时高度走原来的平滑过渡；拖拽期间外框钉在按下时实测值，
+                    // 内部动画照跑但正文不再被带着位移
+                    modifier = Modifier
+                        .onGloballyPositioned { barHeightNow = with(density) { it.size.height.toDp() } }
+                        .then(
+                            if (dragActive && barHeightFrozen > 0.dp) Modifier.height(barHeightFrozen)
+                            else Modifier
+                        )
                 ) { sel ->
                     if (sel) {
                         selectionBar()
@@ -837,18 +863,19 @@ fun ReaderScreen(
                     lookup = null
                     sentenceSel = null
                     wholeSentence = null
-                    if (selecting) {
-                        // 已在选择模式里，长按另一个词是加选，不清掉之前选的
-                        if (picked.none { it.first == s && it.second == e }) {
-                            picked = picked + Triple(s, e, w)
-                        }
-                    } else {
-                        selecting = true
-                        picked = listOf(Triple(s, e, w))
-                    }
+                    // 先快照再翻 selecting：快照必须是旧值，
+                    // 否则首次长按会快照到 true，手势期间顶栏照样换、照样位移
+                    dragFrozenSelecting = selecting
+                    barHeightFrozen = barHeightNow
+                    dragActive = true
+                    // 底 = 长按前的选区（不含起点词）：起点词本身也算"划过一次"，
+                    // 对底异或初始化。若把起点放进底，第一趟拖动会把它异或掉
+                    dragBaseline = picked
+                    if (!selecting) selecting = true
+                    picked = toggleSpan(dragBaseline, listOf(Triple(s, e, w)))
                 }
 
-                // 长按后拖动划选。收到一个全文区间，把它覆盖到的词全选上
+                // 长按后拖动划选。收到一个全文区间，把覆盖到的词对按下底做异或
                 val onDragSelectAt: (Int, Int) -> Unit = { gs, ge ->
                     if (gs < ge) {
                         val list = ArrayList<Triple<Int, Int, String>>()
@@ -871,11 +898,9 @@ fun ReaderScreen(
                             pi++
                         }
                         if (list.isNotEmpty()) {
-                            // 累加到已有选区，不覆盖
-                            val merged = LinkedHashMap<Pair<Int, Int>, Triple<Int, Int, String>>()
-                            picked.forEach { merged[it.first to it.second] = it }
-                            list.forEach { merged[it.first to it.second] = it }
-                            picked = merged.values.sortedBy { it.first }
+                            // 对底异或：划过去加上，划回来去掉，
+                            // 抬手后第二趟再划已选的词即取消
+                            picked = toggleSpan(dragBaseline, list)
                         }
                     }
                 }
@@ -898,9 +923,12 @@ fun ReaderScreen(
                         selecting = selecting,
                         onWordClick = onWordClickAt,
                         onLongPressWord = onLongPressAt,
-                        // 滑动选中已搁置：传 null 即划选失效，其余多选行为不变。
-                        // 赛后改回 onDragSelectAt 即恢复
-                        onDragSelect = null
+                        onDragSelect = onDragSelectAt,
+                        onDragEnd = {
+                            dragActive = false
+                            dragBaseline = emptyList()
+                            barHeightFrozen = 0.dp
+                        }
                     )
                     Spacer(Modifier.height(paraGap))
                 }
@@ -1355,7 +1383,8 @@ private fun ParagraphBody(
     selecting: Boolean,
     onWordClick: (String, Int, Int, String, String) -> Unit,
     onLongPressWord: (String, Int, Int, String, String) -> Unit,
-    onDragSelect: ((Int, Int) -> Unit)? = null
+    onDragSelect: ((Int, Int) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null
 ) {
     // 本段的已收藏词标注
     //
@@ -1399,6 +1428,7 @@ private fun ParagraphBody(
         onWordClick = onWordClick,
         onLongPressWord = onLongPressWord,
         onDragSelect = onDragSelect,
+        onDragEnd = onDragEnd,
         selecting = selecting
     )
 }
