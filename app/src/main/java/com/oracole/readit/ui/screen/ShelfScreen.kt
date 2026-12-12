@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.*
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material.icons.outlined.Abc
 import androidx.compose.material.ripple.rememberRipple
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,11 +40,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.oracole.readit.ui.theme.Motion
+import com.oracole.readit.R
 import com.oracole.readit.data.Article
 import com.oracole.readit.util.formatRelative
 import com.oracole.readit.util.formatWords
@@ -331,7 +334,7 @@ private fun StatsBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    Icons.Outlined.MenuBook, null,
+                    painterResource(R.drawable.ic_dictionary), null,
                     Modifier.size(15.dp),
                     tint = MaterialTheme.colorScheme.primary
                 )

@@ -18,10 +18,13 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.*
@@ -80,8 +83,8 @@ import kotlinx.coroutines.launch
 private data class Tab(val label: String, val filled: ImageVector, val outlined: ImageVector)
 
 private val TABS = listOf(
-    Tab("书架", Icons.Filled.MenuBook, Icons.Outlined.MenuBook),
-    Tab("词汇", Icons.Filled.Star, Icons.Outlined.Star),
+    Tab("书架", Icons.Filled.Book, Icons.Outlined.Book),
+    Tab("词汇", Icons.Filled.Star, Icons.Outlined.StarBorder),
     Tab("设置", Icons.Filled.Settings, Icons.Outlined.Settings),
 )
 
