@@ -4,6 +4,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import com.google.android.material.color.utilities.DynamicColor
 import com.google.android.material.color.utilities.Hct
 import com.google.android.material.color.utilities.MaterialDynamicColors
@@ -154,6 +155,14 @@ object ThemePalette {
         val left: Int,
         val topRight: Int,
         val bottomRight: Int
+    )
+
+    /** 从实际应用配色生成色盘，供“跟随壁纸”这种没有固定种子的选项使用。 */
+    fun swatchOf(scheme: ColorScheme): Swatch = Swatch(
+        center = scheme.primary.toArgb(),
+        left = scheme.primaryContainer.toArgb(),
+        topRight = scheme.secondaryContainer.toArgb(),
+        bottomRight = scheme.tertiaryContainer.toArgb()
     )
 
     fun swatchOf(seed: Int, dark: Boolean): Swatch {

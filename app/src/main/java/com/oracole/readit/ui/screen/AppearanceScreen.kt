@@ -1,5 +1,6 @@
 package com.oracole.readit.ui.screen
 
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -10,6 +11,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -17,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import com.oracole.readit.data.TransitionStyle
 import com.oracole.readit.ui.theme.AppearanceSettings
 import com.oracole.readit.ui.theme.ColorDisc
@@ -78,10 +82,17 @@ fun AppearanceScreen(
     val swatches = remember(dark) {
         SEED_OPTIONS.map { it.seed to ThemePalette.swatchOf(it.seed, dark) }
     }
-    // 跟随壁纸那一项没有固定种子，用一个中性的灰蓝画示意，
-    // 它的意思是颜色由系统决定，画具体主色反而不准确
+    // 跟随壁纸没有固定种子，直接使用系统动态配色画色盘，
+    // 这样色盘与实际应用选中的壁纸取色保持一致
+    val context = LocalContext.current
     val wallpaperSwatch = remember(dark) {
-        ThemePalette.swatchOf(0xFF4A6FA5.toInt(), dark)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val scheme = if (dark) dynamicDarkColorScheme(context)
+            else dynamicLightColorScheme(context)
+            ThemePalette.swatchOf(scheme)
+        } else {
+            ThemePalette.swatchOf(0xFF6750A4.toInt(), dark)
+        }
     }
 
     Scaffold(
@@ -160,7 +171,7 @@ fun AppearanceScreen(
                             .fillMaxWidth()
                             .clip(MaterialTheme.shapes.medium)
                             .clickable { onTransitionChange(s) }
-                            .padding(vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -202,7 +213,7 @@ private fun ModeRow(label: String, value: Int, appearance: AppearanceSettings) {
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
             .clickable { appearance.updateMode(value) }
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
