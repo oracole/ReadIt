@@ -23,6 +23,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.oracole.readit.data.ai.Thinking
+import com.oracole.readit.ui.component.EffortPicker
+import com.oracole.readit.ui.component.rememberEffort
 
 /** 一次全文翻译的完整参数。提到页面外保存，离开后再回来配置不丢。 */
 data class TranslateRequest(
@@ -32,8 +35,7 @@ data class TranslateRequest(
     /** 文风索引：0 忠实 1 通顺 2 保留语气 3 自定义 */
     val styleIdx: Int = 0,
     val customStyle: String = "",
-    /** 思考层级：0 关闭 1 低 2 中 3 高 */
-    val thinkingIdx: Int = 0
+    val effort: String? = null
 )
 
 private val STYLES = listOf("忠实原文", "通顺自然", "保留语气")
@@ -42,12 +44,12 @@ private val STYLE_DESC = listOf(
     "像中文母语者写的，可大幅调整语序",
     "保留原文的语气、节奏和修辞"
 )
-private val THINK_LABELS = listOf("关闭", "低", "中", "高")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TranslateArticleScreen(
     articleId: Long,
+    thinking: Thinking,
     title: String,
     wordCount: Int,
     paraCount: Int,
@@ -61,7 +63,7 @@ fun TranslateArticleScreen(
     var mode by remember { mutableIntStateOf(initial?.mode ?: 1) }
     var styleIdx by remember { mutableIntStateOf(initial?.styleIdx ?: 0) }
     var customStyle by remember { mutableStateOf(initial?.customStyle ?: "") }
-    var thinkingIdx by remember { mutableIntStateOf(initial?.thinkingIdx ?: 0) }
+    var effort by rememberEffort(thinking, initial?.effort)
 
     // 有字就锁住上面三项；没字就能选。不再有自定义单选项，
     // 那会造成死锁（选中后前三项全灰，回不去）
@@ -107,7 +109,7 @@ fun TranslateArticleScreen(
                                     mode = mode,
                                     styleIdx = styleIdx,
                                     customStyle = customStyle,
-                                    thinkingIdx = thinkingIdx
+                                    effort = effort
                                 )
                             )
                         },
@@ -208,22 +210,7 @@ fun TranslateArticleScreen(
             )
 
             Spacer(Modifier.height(26.dp))
-            SectionTitle("思考层级")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                THINK_LABELS.forEachIndexed { i, label ->
-                    SegmentedButton(
-                        selected = thinkingIdx == i,
-                        onClick = { thinkingIdx = i },
-                        shape = SegmentedButtonDefaults.itemShape(i, THINK_LABELS.size)
-                    ) { Text(label) }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "翻译任务对思考层级不敏感，建议保持关闭",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            EffortPicker(thinking, effort, enabled = !translating) { effort = it }
 
             if (error != null) {
                 Spacer(Modifier.height(18.dp))

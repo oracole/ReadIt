@@ -241,7 +241,10 @@ fun VocabScreen(
                 val barHeight = 46.dp
                 val barShape = RoundedCornerShape(23.dp)
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().padding(
+                        start = 16.dp, end = 16.dp, bottom = 8.dp,
+                        top = (8 + 8 * scrollBehavior.state.collapsedFraction).dp
+                    ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
@@ -453,6 +456,10 @@ fun VocabScreen(
                 SingleChoiceSegmentedButtonRow(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
+                    val defaults = SegmentedButtonDefaults.colors()
+                    val filterColors = defaults.copy(
+                        disabledInactiveBorderColor = defaults.disabledActiveBorderColor
+                    )
                     listOf(
                         "全部 ${items.size}",
                         "生词 ${learning.size}",
@@ -461,6 +468,7 @@ fun VocabScreen(
                         SegmentedButton(
                             selected = filter == i,
                             enabled = !selecting,
+                            colors = filterColors,
                             onClick = { filter = i; onFilterChange(i) },
                             shape = SegmentedButtonDefaults.itemShape(i, 3)
                         ) { Text(label) }

@@ -67,7 +67,7 @@ fun AboutScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(28.dp))
             Section("协作")
-            Item("deepseek-flash", "架构讨论 代码实现 问题排查")
+            Item("LLMs", "架构讨论 代码实现 问题排查")
 
             Spacer(Modifier.height(28.dp))
             Section("词典")

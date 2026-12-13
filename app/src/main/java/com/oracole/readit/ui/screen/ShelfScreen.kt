@@ -40,13 +40,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.oracole.readit.ui.theme.Motion
-import com.oracole.readit.R
 import com.oracole.readit.data.Article
 import com.oracole.readit.util.formatRelative
 import com.oracole.readit.util.formatWords
@@ -299,10 +301,24 @@ private fun ShelfFilterChip(selected: Boolean, label: String, onClick: () -> Uni
     }
 }
 
-/**
- * 统计条：三格数字（文章/已读完/收藏）+ 生词胶囊。
- * 数字只在这一处出现，chip 和列表不再重复报数。
- */
+// FlowRow 按最小间距决定换行，每行有余量时再把间距放宽到 18dp。
+private object StatsArrangement : Arrangement.Horizontal {
+    override val spacing = 6.dp
+
+    override fun Density.arrange(
+        totalSize: Int, sizes: IntArray, layoutDirection: LayoutDirection, outPositions: IntArray
+    ) {
+        val free = totalSize - sizes.sum()
+        val gap = (free / (sizes.size - 1).coerceAtLeast(1)).coerceIn(0, 18.dp.roundToPx())
+        var x = 0
+        for (i in sizes.indices) {
+            outPositions[i] = if (layoutDirection == LayoutDirection.Ltr) x else totalSize - x - sizes[i]
+            x += sizes[i] + gap
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StatsBar(
     articleCount: Int,
@@ -310,77 +326,43 @@ private fun StatsBar(
     favoriteCount: Int,
     learningCount: Int
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp),
+        horizontalArrangement = StatsArrangement,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            StatCell(articleCount, "文章", Modifier.weight(1f))
-            StatDiv()
-            StatCell(finishedCount, "已读完", Modifier.weight(1f))
-            StatDiv()
-            StatCell(favoriteCount, "收藏", Modifier.weight(1f))
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_dictionary), null,
-                    Modifier.size(15.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    "$learningCount",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    "生词",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        val cell = Modifier.align(Alignment.CenterVertically)
+        StatCell(articleCount, "文章", cell.heightIn(min = 32.dp))
+        StatCell(finishedCount, "已读完", cell.heightIn(min = 32.dp))
+        StatCell(favoriteCount, "收藏", cell.heightIn(min = 32.dp))
+        StatCell(
+            learningCount, "生词",
+            cell.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            highlighted = true
+        )
     }
 }
 
 @Composable
-private fun StatCell(value: Int, label: String, modifier: Modifier = Modifier) {
-    // weight 均分：窄屏(360dp)也不溢出，三格节奏一致
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
+private fun StatCell(value: Int, label: String, modifier: Modifier, highlighted: Boolean = false) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
             "$value",
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 18.sp),
+            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary
         )
         Text(
             label,
-            style = MaterialTheme.typography.labelSmall,
+            style = if (highlighted) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-}
-
-@Composable
-private fun StatDiv() {
-    Box(
-        Modifier
-            .width(1.dp)
-            .height(32.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant)
-    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

@@ -22,14 +22,19 @@ import com.oracole.readit.data.Settings
 import com.oracole.readit.data.ai.AiResult
 import com.oracole.readit.data.ai.DeepSeekClient
 import com.oracole.readit.data.ai.ErrorKind
+import com.oracole.readit.data.ai.Thinking
+import com.oracole.readit.ui.component.ChoiceDropdown
 import kotlinx.coroutines.launch
+
+private val protocols = mapOf(
+    Thinking.DEEPSEEK to "DeepSeek",
+    Thinking.GENERIC to "通用（reasoning_effort）",
+    Thinking.NONE to "不应用思考参数"
+)
 
 // API 接口配置
 // 默认连 DeepSeek，只填密钥就能用
-// 换别的服务时把名称、地址、路径、模型四项一起改
-// 地址和路径分两个框，不合并成整条 URL
-// OpenAI 的 /v1 在地址里、路径还是 /chat/completions
-// 合起来用户反而要自己拆
+// 只支持 OpenAI 兼容接口，思考参数传法由用户指定，与显示名称无关
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiSettingsScreen(
@@ -46,26 +51,34 @@ fun AiSettingsScreen(
     var nameInput by remember { mutableStateOf(settings.serviceName) }
     var keyInput by remember { mutableStateOf(settings.apiKey) }
     var baseInput by remember { mutableStateOf(settings.baseUrl) }
-    var pathInput by remember { mutableStateOf(settings.apiPath) }
+    var protocol by remember { mutableStateOf(settings.thinkingProtocol) }
+    var presets by remember { mutableStateOf(settings.effortPresets) }
     var modelInput by remember { mutableStateOf(settings.model) }
 
     // 有改动才让保存按钮亮起来，免得用户以为点了没反应
     val dirty = nameInput != settings.serviceName || keyInput != settings.apiKey ||
-        baseInput != settings.baseUrl || pathInput != settings.apiPath ||
+        baseInput != settings.baseUrl || protocol != settings.thinkingProtocol ||
+        presets != settings.effortPresets ||
         modelInput != settings.model
+
+    fun loadService() {
+        nameInput = settings.serviceName
+        baseInput = settings.baseUrl
+        modelInput = settings.model
+        protocol = settings.thinkingProtocol
+        presets = settings.effortPresets
+        result = null
+    }
 
     fun save() {
         settings.updateServiceName(nameInput)
         settings.updateApiKey(keyInput)
         settings.updateBaseUrl(baseInput)
-        settings.updateApiPath(pathInput)
+        settings.updateThinking(protocol, presets)
         settings.updateModel(modelInput)
         // 读回来，把规范化之后的值回填到输入框
-        nameInput = settings.serviceName
+        loadService()
         keyInput = settings.apiKey
-        baseInput = settings.baseUrl
-        pathInput = settings.apiPath
-        modelInput = settings.model
         savedHint = "已保存"
     }
 
@@ -112,12 +125,12 @@ fun AiSettingsScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        "改用其它服务时，以下四项配置均需修改",
+                        "其他服务需提供 OpenAI 兼容接口",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        "详细请参考服务提供方技术文档",
+                        "请按服务商文档填写地址、模型和思考参数",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -143,7 +156,7 @@ fun AiSettingsScreen(
                         )
                     }
                 },
-                supportingText = { Text("仅保存在本机，不上传任何服务器") }
+                supportingText = { Text("密钥保存在本机，请求时发送给下方配置的服务") }
             )
 
             Spacer(Modifier.height(8.dp))
@@ -152,16 +165,8 @@ fun AiSettingsScreen(
                 value = baseInput,
                 onValueChange = { baseInput = it },
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-
-            Spacer(Modifier.height(16.dp))
-            SectionLabel("接口路径")
-            OutlinedTextField(
-                value = pathInput,
-                onValueChange = { pathInput = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                singleLine = true,
+                supportingText = { Text("API路径自动补全为 /chat/completions") }
             )
 
             Spacer(Modifier.height(16.dp))
@@ -173,6 +178,27 @@ fun AiSettingsScreen(
                 singleLine = true
             )
 
+            Spacer(Modifier.height(16.dp))
+            ChoiceDropdown(
+                label = "思考参数应用方法", value = protocol,
+                options = protocols.keys.toList(), display = { protocols.getValue(it) }
+            ) { protocol = it }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = presets, onValueChange = { presets = it },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = protocol != Thinking.NONE,
+                label = { Text("思考层级预设") },
+                placeholder = { Text("例如 minimal,low,medium,high") },
+                supportingText = {
+                    Text(when (protocol) {
+                        Thinking.NONE -> "保留预设，翻译和生成均不应用思考参数"
+                        Thinking.GENERIC -> "用逗号分隔，服务默认不传值\n如需明确关闭，可添加 none 并在使用时选择\n层级是否生效取决于服务商和模型"
+                        else -> "用逗号分隔，在部分页面可选\n层级是否生效取决于服务商和模型"
+                    })
+                }
+            )
+
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
@@ -180,7 +206,7 @@ fun AiSettingsScreen(
                         save()
                         scope.launch { com.oracole.readit.util.Notify.show("已保存") }
                     },
-                    enabled = dirty,
+                    enabled = dirty && !testing,
                     modifier = Modifier.weight(1f)
                 ) { Text("保存") }
                 FilledTonalButton(
@@ -188,10 +214,11 @@ fun AiSettingsScreen(
                         // 测试前先存下来，否则测的是输入框的值、实际用的是旧配置
                         save()
                         testing = true
-                        result = null
+                        val api = settings.chatApi
+                        val key = settings.apiKey
                         val t0 = System.currentTimeMillis()
                         scope.launch {
-                            val r = DeepSeekClient.testKey(settings.apiKey)
+                            val r = DeepSeekClient.testKey(key, api)
                             elapsed = System.currentTimeMillis() - t0
                             result = r
                             testing = false
@@ -212,24 +239,21 @@ fun AiSettingsScreen(
             OutlinedButton(
                 onClick = {
                     settings.resetToDefaults()
-                    nameInput = settings.serviceName
-                    baseInput = settings.baseUrl
-                    pathInput = settings.apiPath
-                    modelInput = settings.model
+                    loadService()
                     savedHint = "已恢复默认"
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !settings.isDefault
+                enabled = !testing && !settings.isDefault
             ) { Text("重置为预设") }
 
             Spacer(Modifier.height(6.dp))
             Text(
-                "恢复 DeepSeek 的地址与模型，保留 API Key",
+                "恢复原有 DeepSeek 的地址、模型和思考配置，保留 API Key",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            savedHint?.let {
+            if (!dirty) savedHint?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     it,
@@ -238,7 +262,7 @@ fun AiSettingsScreen(
                 )
             }
 
-            result?.let { r ->
+            if (!dirty) result?.let { r ->
                 Spacer(Modifier.height(20.dp))
                 ResultCard(r, elapsed)
             }
@@ -275,7 +299,7 @@ private fun ResultCard(r: AiResult, elapsed: Long) {
             ErrorKind.EMPTY_CONTENT -> Triple("返回内容为空", "再试一次", true)
             ErrorKind.TRUNCATED -> Triple("返回被截断", "稍后重试", true)
             ErrorKind.PARSE_ERROR -> Triple("返回格式异常", "稍后重试", true)
-            ErrorKind.UNKNOWN -> Triple("连接失败", r.detail, true)
+            ErrorKind.UNKNOWN -> Triple("连接失败", "", true)
         }
     }
     Surface(
@@ -291,10 +315,11 @@ private fun ResultCard(r: AiResult, elapsed: Long) {
                 color = if (isError) MaterialTheme.colorScheme.onErrorContainer
                 else MaterialTheme.colorScheme.onSecondaryContainer
             )
-            if (detail.isNotBlank()) {
+            val message = if (r is AiResult.Fail) r.withDetail(detail).trim() else detail
+            if (message.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    detail,
+                    message,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isError) MaterialTheme.colorScheme.onErrorContainer
                     else MaterialTheme.colorScheme.onSecondaryContainer

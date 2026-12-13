@@ -12,7 +12,9 @@ import javax.net.ssl.SSLException
 /** 调用结果 */
 sealed interface AiResult {
     data class Ok(val content: String, val usage: Usage) : AiResult
-    data class Fail(val kind: ErrorKind, val detail: String = "") : AiResult
+    data class Fail(val kind: ErrorKind, val detail: String = "") : AiResult {
+        fun withDetail(message: String) = if (detail.isBlank()) message else "$message\n$detail"
+    }
 }
 
 enum class ErrorKind {
@@ -35,14 +37,35 @@ data class Usage(
     }
 }
 
-object DeepSeekClient {
+// 发起任务时取快照。即使中途改设置，同一次翻译的各批也只访问原来的服务。
+data class ChatApi(val baseUrl: String, val model: String, val protocol: String) {
+    val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
 
-    // 当前请求的完整地址，由 ReadItApp 在组合时同步过来
-    // 放全局而不是加参数，因为有九个调用点
-    // 每个都多传一个地址没有意义，一次运行里它们必然用同一份配置
-    // Volatile，改设置在主线程，读在 IO 线程
-    @Volatile
-    var endpoint: String = "https://api.deepseek.com/chat/completions"
+    internal fun requestBody(
+        systemPrompt: String, userPrompt: String, maxTokens: Int, thinkingLevel: String?
+    ) = JSONObject().apply {
+        put("model", model)
+        put("messages", JSONArray().apply {
+            put(JSONObject().put("role", "system").put("content", systemPrompt))
+            put(JSONObject().put("role", "user").put("content", userPrompt))
+        })
+        when (protocol) {
+            Thinking.DEEPSEEK -> {
+                val type = if (thinkingLevel == null) "disabled" else "enabled"
+                put("thinking", JSONObject().put("type", type))
+                if (thinkingLevel != null) put("reasoning_effort", thinkingLevel)
+                put("response_format", JSONObject().put("type", "json_object"))
+            }
+            Thinking.GENERIC -> if (thinkingLevel != null) put("reasoning_effort", thinkingLevel)
+            Thinking.NONE -> Unit
+            else -> error("未知思考协议：$protocol")
+        }
+        put("max_tokens", maxTokens)
+        put("stream", false)
+    }.toString()
+}
+
+object DeepSeekClient {
 
     // 发一次 chat completion 请求
     // timeoutMs 是连接与读取超时
@@ -51,35 +74,19 @@ object DeepSeekClient {
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int = 512,
-        model: String = "deepseek-flash",
+        api: ChatApi,
         timeoutMs: Int = 30_000,
-        /** 思考强度：null = 关闭思考（默认，最省）；"low" / "high" / "max" = 开启 */
+        /** null：DeepSeek 显式关闭，通用协议交给服务商决定。 */
         thinkingLevel: String? = null,
         /** 用途标签，只用于日志 */
         tag: String = ""
     ): AiResult = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext AiResult.Fail(ErrorKind.NO_KEY)
 
-        val body = JSONObject().apply {
-            put("model", model)
-            put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", systemPrompt))
-                put(JSONObject().put("role", "user").put("content", userPrompt))
-            })
-            if (thinkingLevel == null) {
-                put("thinking", JSONObject().put("type", "disabled"))
-            } else {
-                put("thinking", JSONObject().put("type", "enabled"))
-                put("reasoning_effort", thinkingLevel)
-            }
-            put("response_format", JSONObject().put("type", "json_object"))
-            put("max_tokens", maxTokens)
-            put("stream", false)
-        }.toString()
-
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            val body = api.requestBody(systemPrompt, userPrompt, maxTokens, thinkingLevel)
+            conn = (URL(api.endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15_000
                 readTimeout = timeoutMs
@@ -101,14 +108,14 @@ object DeepSeekClient {
                 )
             }
 
-            when {
-                code == 200 -> parseSuccess(text)
-                code == 401 -> AiResult.Fail(ErrorKind.INVALID_KEY)
-                code == 402 -> AiResult.Fail(ErrorKind.INSUFFICIENT_BALANCE)
-                code == 429 -> AiResult.Fail(ErrorKind.RATE_LIMIT)
-                code in 500..599 -> AiResult.Fail(ErrorKind.UNKNOWN, "服务器 $code")
-                else -> AiResult.Fail(ErrorKind.UNKNOWN, "$code ${text.take(120)}")
+            if (code == 200) return@withContext parseSuccess(text)
+            val kind = when (code) {
+                401 -> ErrorKind.INVALID_KEY
+                402 -> ErrorKind.INSUFFICIENT_BALANCE
+                429 -> ErrorKind.RATE_LIMIT
+                else -> ErrorKind.UNKNOWN
             }
+            AiResult.Fail(kind, "HTTP $code: ${text.take(300)}")
         } catch (e: java.net.SocketTimeoutException) {
             AiResult.Fail(ErrorKind.TIMEOUT)
         } catch (e: SSLException) {
@@ -152,8 +159,9 @@ object DeepSeekClient {
     }.getOrElse { AiResult.Fail(ErrorKind.PARSE_ERROR) }
 
     /** 测试连接：发一个极短的请求，验证 Key 与网络 */
-    suspend fun testKey(apiKey: String): AiResult = chat(
+    suspend fun testKey(apiKey: String, api: ChatApi): AiResult = chat(
         apiKey = apiKey,
+        api = api,
         systemPrompt = "你是助手。输出 json。",
         userPrompt = "返回 json：{\"ok\":true}",
         maxTokens = 32,

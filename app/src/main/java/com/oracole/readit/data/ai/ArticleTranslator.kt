@@ -11,7 +11,7 @@ package com.oracole.readit.data.ai
  */
 class ArticleTranslator(
     private val apiKey: String,
-    private val model: String,
+    private val api: ChatApi,
     private val cache: AiCacheRepository?,
     private val onUsage: (Usage) -> Unit
 ) {
@@ -31,7 +31,7 @@ class ArticleTranslator(
      * @param paragraphs 已按段落切好的英文
      * @param mode 0 纯中文 / 1 句对照 / 2 段对照
      * @param style 文风要求的自然语言描述，空串表示默认
-     * @param thinking "low"/"high"/"max"/null
+     * @param thinking 预设真实值，null 表示使用协议默认值
      * @param batchSize 每批段数
      * @param onProgress (已完成批数, 总批数)
      */
@@ -45,8 +45,10 @@ class ArticleTranslator(
         shouldCancel: () -> Boolean = { false }
     ): Outcome {
         if (paragraphs.isEmpty()) return Outcome.Fail("这篇文章没有内容")
-        if (apiKey.isBlank()) return Outcome.Fail("还没有配置 DeepSeek 密钥")
+        if (apiKey.isBlank()) return Outcome.Fail("还没有配置 API Key")
 
+        val cacheTab = api.translationTab(mode, style, thinking)
+        val thinkBudget = Thinking.budget(api.protocol, thinking).translate
         val total = (paragraphs.size + batchSize - 1) / batchSize
         val out = ArrayList<String>(total)
         var cnTitle: String? = null
@@ -61,11 +63,7 @@ class ArticleTranslator(
             val to = minOf(from + batchSize - 1, paragraphs.size - 1)
             val chunk = paragraphs.subList(from, to + 1)
 
-            // 缓存键：段落内容 + 输出形式 + 文风。任一变化都要重译
             val cacheKey = chunk.joinToString("\u0001")
-            // 版本号必须带上：改了提示词后，旧缓存里的结果（比如只有纯中文）
-            // 仍然会命中，用户就会以为"改了没生效"。改提示词时把 v 加一
-            val cacheTab = "TRANS_ALL|v2|$mode|${style.hashCode()}"
             val cached = cache?.get(cacheKey, "batch", cacheTab)
             if (cached != null) {
                 val parsed = parseTranslateBatch(cached)
@@ -86,12 +84,6 @@ class ArticleTranslator(
             // 光思考链就可能吃掉一两万，正文没地方放了
             val srcWords = chunk.sumOf { it.count { c -> c == ' ' } + 1 }
             val coef = if (mode == 0) 1.8f else 3.2f
-            val thinkBudget = when (thinking) {
-                null -> 0
-                "low" -> 3000
-                "high" -> 12000
-                else -> 24000          // max
-            }
             val maxTok = (srcWords * 1.6f * coef + 600f + thinkBudget)
                 .toInt().coerceIn(1024, 32000)
 
@@ -100,8 +92,8 @@ class ArticleTranslator(
                 systemPrompt = Prompt.translateAllSystem(mode),
                 userPrompt = Prompt.translateAllUser(chunk, from + 1, paragraphs.size, style),
                 maxTokens = maxTok,
-                model = model,
-                timeoutMs = if (thinking == null) 180_000 else 600_000,
+                api = api,
+                timeoutMs = if (thinkBudget == 0) 180_000 else 600_000,
                 thinkingLevel = thinking,
                 // 把模式也写进 tag，日志里能一眼看出当时选的是哪种
                 tag = "TRANSLATE_ALL/模式$mode/第${b + 1}批"
@@ -114,19 +106,19 @@ class ArticleTranslator(
                         ?: return Outcome.Fail("第 ${b + 1} 批返回格式异常，请重试")
                     if (cnTitle == null) cnTitle = parsed.title
                     out.add(parsed.content)
-                    cache?.put(cacheKey, "batch", cacheTab, r.content, model)
+                    cache?.put(cacheKey, "batch", cacheTab, r.content, api.model)
                     onProgress(b + 1, total)
                 }
                 is AiResult.Fail -> {
                     val msg = when (r.kind) {
-                        ErrorKind.NO_KEY -> "还没有配置 DeepSeek 密钥"
+                        ErrorKind.NO_KEY -> "还没有配置 API Key"
                         ErrorKind.INVALID_KEY -> "密钥无效"
                         ErrorKind.INSUFFICIENT_BALANCE -> "余额不足"
                         ErrorKind.TIMEOUT -> "第 ${b + 1} 批超时，请重试"
                         ErrorKind.TRUNCATED -> "第 ${b + 1} 批被截断，可试试更短的篇幅或换输出形式"
                         else -> "第 ${b + 1} 批失败，请重试"
                     }
-                    return Outcome.Fail(msg)
+                    return Outcome.Fail(r.withDetail(msg))
                 }
             }
         }
@@ -141,6 +133,10 @@ class ArticleTranslator(
         )
     }
 }
+
+// v2 没区分服务和档位。空字段代表默认值，与用户自定义的字符串 "null" 区分。
+internal fun ChatApi.translationTab(mode: Int, style: String, effort: String?) =
+    "TRANS_ALL|v3|$mode|${style.hashCode()}|$protocol|${effort.orEmpty()}|$endpoint|$model"
 
 /** 把正文按「连续两个换行」切成段落，和阅读页的切法保持一致 */
 fun splitParagraphs(text: String): List<String> {

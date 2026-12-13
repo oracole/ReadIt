@@ -27,6 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.oracole.readit.data.ai.Thinking
+import com.oracole.readit.ui.component.EffortPicker
+import com.oracole.readit.ui.component.rememberEffort
 
 /**
  * 一次生成请求的完整参数
@@ -42,7 +45,7 @@ data class GenRequest(
     val requirement: String = "",
     val topic: String = "",
     val blend: Int = 70,
-    val thinkingIdx: Int = 0
+    val effort: String? = null
 )
 
 /** CEFR 六档 */
@@ -53,6 +56,7 @@ private val LEVEL_DESC = listOf("初学者", "基础", "中级", "中高级", "�
 @Composable
 fun GenerateArticleScreen(
     words: List<String>,
+    thinking: Thinking,
     initial: GenRequest? = null,
     generating: Boolean,
     error: String?,
@@ -69,9 +73,7 @@ fun GenerateArticleScreen(
     var topic by remember { mutableStateOf(initial?.topic ?: "") }
     // 融合度：值小=自然优先（可能弃词），值大=尽量全用上（可能割裂）
     var blend by remember { mutableFloatStateOf((initial?.blend ?: 70).toFloat()) }
-    // 思考强度：0=关闭 1=低 2=中 3=高。默认关闭，生成文章不需要推理，开着只是更慢
-    var thinkingIdx by remember { mutableIntStateOf(initial?.thinkingIdx ?: 0) }
-    val THINK_LABELS = listOf("关闭", "低", "中", "高")
+    var effort by rememberEffort(thinking, initial?.effort)
 
     // 预计写入词数：按幂函数衰减，比线性更接近实际（易融的词优先被用掉）
     fun estimateUsed(total: Int, b: Int): Int {
@@ -121,7 +123,7 @@ fun GenerateArticleScreen(
                                     requirement = requirement,
                                     topic = topic,
                                     blend = blend.roundToInt(),
-                                    thinkingIdx = thinkingIdx
+                                    effort = effort
                                 )
                             )
                         },
@@ -335,28 +337,7 @@ fun GenerateArticleScreen(
 
             Spacer(Modifier.height(26.dp))
 
-            // ---- 思考强度 ----
-            Text(
-                "思考强度",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(Modifier.height(8.dp))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                THINK_LABELS.forEachIndexed { i, label ->
-                    SegmentedButton(
-                        selected = thinkingIdx == i,
-                        onClick = { thinkingIdx = i },
-                        shape = SegmentedButtonDefaults.itemShape(i, THINK_LABELS.size)
-                    ) { Text(label) }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "该任务对思考强度不敏感，建议保持关闭",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            EffortPicker(thinking, effort, enabled = !generating) { effort = it }
 
             if (error != null) {
                 Spacer(Modifier.height(16.dp))

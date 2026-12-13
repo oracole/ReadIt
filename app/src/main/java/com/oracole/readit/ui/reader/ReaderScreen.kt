@@ -1,5 +1,7 @@
 package com.oracole.readit.ui.reader
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,6 +69,7 @@ import com.oracole.readit.util.Tts
 import com.oracole.readit.data.DictRepository
 import com.oracole.readit.data.ai.AiResult
 import com.oracole.readit.data.ai.DeepSeekClient
+import com.oracole.readit.data.ai.ChatApi
 import com.oracole.readit.data.ai.ErrorKind
 import com.oracole.readit.data.ai.Prompt
 import kotlinx.coroutines.delay
@@ -86,7 +90,7 @@ fun ReaderScreen(
     // 收藏一个词时正在看的正文不会重画
     collectedState: androidx.compose.runtime.State<Set<String>>,
     apiKey: String,
-    model: String,
+    api: ChatApi,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
     /** 最后一个参数是 AI 判定的原形，没有则为 null */
@@ -149,10 +153,9 @@ fun ReaderScreen(
     var dragFrozenSelecting by remember { mutableStateOf(false) }
     // 拖开始时的选区底：拖拽区间对它做异或，划回即取消
     var dragBaseline by remember { mutableStateOf<List<Triple<Int, Int, String>>>(emptyList()) }
-    // 顶栏实测高度与按下时的冻结值：拖拽期间钉住外框，正文不被带着位移
+    // 临时诊断：只读取系统 inset，不用测量结果回写布局状态。
     val density = LocalDensity.current
-    var barHeightNow by remember { mutableStateOf(0.dp) }
-    var barHeightFrozen by remember { mutableStateOf(0.dp) }
+    val statusBarInsets = WindowInsets.statusBars
 
     fun exitSelection() {
         selecting = false
@@ -160,7 +163,6 @@ fun ReaderScreen(
         wholeSentence = null
         dragActive = false
         dragBaseline = emptyList()
-        barHeightFrozen = 0.dp
     }
 
     BackHandler(enabled = selecting) { exitSelection() }
@@ -355,6 +357,7 @@ fun ReaderScreen(
     LaunchedEffect(article.id) {
         while (true) {
             kotlinx.coroutines.delay(15_000)
+            Log.d("ReaderBar", "G autosave t=${SystemClock.uptimeMillis()} offset=${progressOffsetToSave()} lastReadAt=${article.lastReadAt}")
             onSaveProgress(progressOffsetToSave())
         }
     }
@@ -400,7 +403,8 @@ fun ReaderScreen(
     // 各项缓存
     val tabCache = remember { mutableStateMapOf<String, Any>() }
 
-    val requestTab: (WordLookup, SenseTab) -> Unit = remember(apiKey, model) {
+    val model = api.model
+    val requestTab: (WordLookup, SenseTab) -> Unit = remember(apiKey, api) {
         { lk, tab ->
             // AI看的是上句加当前句加下句，但界面显示和出处仍用单句
             val ctx = lk.context?.takeIf { it.isNotBlank() } ?: lk.sentence
@@ -475,7 +479,7 @@ fun ReaderScreen(
 
                     val r = DeepSeekClient.chat(
                         apiKey = apiKey, systemPrompt = sys, userPrompt = usr,
-                        maxTokens = if (tab == SenseTab.SENSE) 512 else 640, model = model,
+                        maxTokens = if (tab == SenseTab.SENSE) 512 else 640, api = api,
                         tag = "READER_${tab.name}"
                     )
                     val next: TabState = when (r) {
@@ -675,19 +679,22 @@ fun ReaderScreen(
                     targetState = if (dragActive) dragFrozenSelecting else selecting,
                     transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) },
                     label = "readerTopBar",
-                    // 平时高度走原来的平滑过渡；拖拽期间外框钉在按下时实测值，
-                    // 内部动画照跑但正文不再被带着位移
+                    // 临时诊断：只输出坐标，不固定高度、不回写 Compose state。
                     modifier = Modifier
-                        .onGloballyPositioned { barHeightNow = with(density) { it.size.height.toDp() } }
-                        .then(
-                            if (dragActive && barHeightFrozen > 0.dp) Modifier.height(barHeightFrozen)
-                            else Modifier
-                        )
+                        .onGloballyPositioned { coords ->
+                            Log.d("ReaderBar", "A outer t=${SystemClock.uptimeMillis()} y=${coords.positionInWindow().y} h=${coords.size.height}")
+                        }
+                        .onGloballyPositioned { coords ->
+                            Log.d("ReaderBar", "F inset t=${SystemClock.uptimeMillis()} y=${coords.positionInWindow().y} h=${coords.size.height} statusBarsTop=${statusBarInsets.getTop(density)}")
+                        }
                 ) { sel ->
                     if (sel) {
                         selectionBar()
                     } else {
                 TopAppBar(
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        Log.d("ReaderBar", "B TopAppBar t=${SystemClock.uptimeMillis()} y=${coords.positionInWindow().y} h=${coords.size.height}")
+                    },
                     title = {
                         // 顶栏空间被四个图标挤得很窄，长标题必然截断
                         // 用跑马灯，只在文字超出时才滚，而且同一屏只有这一个标题在动
@@ -702,11 +709,15 @@ fun ReaderScreen(
                                 initialDelayMillis = 1200,
                                 repeatDelayMillis = 2400,
                                 velocity = 28.dp
-                            )
+                             ).onGloballyPositioned { coords ->
+                                 Log.d("ReaderBar", "D title t=${SystemClock.uptimeMillis()} y=${coords.positionInWindow().y} h=${coords.size.height}")
+                             }
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
+                        IconButton(onClick = onBack, modifier = Modifier.onGloballyPositioned { coords ->
+                            Log.d("ReaderBar", "C back t=${SystemClock.uptimeMillis()} y=${coords.positionInWindow().y} h=${coords.size.height}")
+                        }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = t.text)
                         }
                     },
@@ -814,7 +825,9 @@ fun ReaderScreen(
         ) { pad ->
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().padding(pad),
+                modifier = Modifier.fillMaxSize().padding(pad).onGloballyPositioned { coords ->
+                    Log.d("ReaderBar", "E LazyColumn viewport t=${SystemClock.uptimeMillis()} y=${coords.positionInWindow().y} h=${coords.size.height}")
+                },
                 contentPadding = PaddingValues(
                     start = settings.margin.dp, end = settings.margin.dp,
                     top = 8.dp, bottom = 120.dp
@@ -866,13 +879,13 @@ fun ReaderScreen(
                     // 先快照再翻 selecting：快照必须是旧值，
                     // 否则首次长按会快照到 true，手势期间顶栏照样换、照样位移
                     dragFrozenSelecting = selecting
-                    barHeightFrozen = barHeightNow
                     dragActive = true
                     // 底 = 长按前的选区（不含起点词）：起点词本身也算"划过一次"，
                     // 对底异或初始化。若把起点放进底，第一趟拖动会把它异或掉
                     dragBaseline = picked
                     if (!selecting) selecting = true
                     picked = toggleSpan(dragBaseline, listOf(Triple(s, e, w)))
+                    Log.d("ReaderBar", "H longpress t=${SystemClock.uptimeMillis()} dragActive=$dragActive selecting=$selecting frozen=$dragFrozenSelecting")
                 }
 
                 // 长按后拖动划选。收到一个全文区间，把覆盖到的词对按下底做异或
@@ -927,7 +940,7 @@ fun ReaderScreen(
                         onDragEnd = {
                             dragActive = false
                             dragBaseline = emptyList()
-                            barHeightFrozen = 0.dp
+                            Log.d("ReaderBar", "H dragend t=${SystemClock.uptimeMillis()} dragActive=$dragActive selecting=$selecting frozen=$dragFrozenSelecting")
                         }
                     )
                     Spacer(Modifier.height(paraGap))
@@ -1013,7 +1026,7 @@ fun ReaderScreen(
                         systemPrompt = Prompt.EXPLAIN_SYSTEM,
                         userPrompt = Prompt.explainUser(sentence, translation ?: ""),
                         maxTokens = 700,
-                        model = model
+                        api = api
                     )
                     explaining = false
                     when (r) {
@@ -1066,7 +1079,7 @@ fun ReaderScreen(
                         systemPrompt = Prompt.TRANSLATE_SYSTEM,
                         userPrompt = Prompt.translateUser(sentence, para),
                         maxTokens = 640,
-                        model = model
+                        api = api
                     )
                     translating = false
                     when (r) {

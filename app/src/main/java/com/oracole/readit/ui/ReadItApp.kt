@@ -62,6 +62,8 @@ import com.oracole.readit.ui.screen.ReadingSettingsScreen
 import com.oracole.readit.ui.screen.SettingsScreen
 import com.oracole.readit.data.ai.AiCacheRepository
 import com.oracole.readit.data.ai.DeepSeekClient
+import com.oracole.readit.data.ai.Thinking
+import com.oracole.readit.ui.screen.TranslateRequest
 import com.oracole.readit.data.ai.AiResult
 import com.oracole.readit.data.ai.Prompt
 import com.oracole.readit.data.ai.parseGenerated
@@ -315,7 +317,7 @@ fun ReadItApp(
     var translatingArticle by remember { mutableStateOf(false) }
     var translateProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var translateError by remember { mutableStateOf<String?>(null) }
-    var translateTargetId by remember { mutableStateOf<Long?>(null) }
+    var translateTask by remember { mutableStateOf<TranslateRequest?>(null) }
     // 翻译跑完时用户不在翻译页，留一个可点的入口，否则只弹一条toast，译文找不到
     var translatedReadyId by remember { mutableStateOf<Long?>(null) }
     // 用户自己从书架点开了那篇译文，入口就该消失，
@@ -426,13 +428,6 @@ fun ReadItApp(
         readerSettings.appSeed = systemPrimary
     }
 
-    // 接口地址同步给请求层
-    // DeepSeekClient有九个调用点，给每个都加一个地址参数没有意义
-    // 一次运行里它们必然用同一份配置，所以放全局，改设置时同步一次
-    androidx.compose.runtime.LaunchedEffect(settings.baseUrl, settings.apiPath) {
-        com.oracole.readit.data.ai.DeepSeekClient.endpoint = settings.baseUrl + settings.apiPath
-    }
-
     val style = settings.transitionStyle
         androidx.navigation.compose.NavHost(
             navController = navController,
@@ -488,7 +483,7 @@ fun ReadItApp(
                             systemPrompt = Prompt.SEARCH_ASK_SYSTEM,
                             userPrompt = w,
                             maxTokens = 600,
-                            model = settings.model,
+                            api = settings.chatApi,
                             tag = "VOCAB_IMPORT"
                         )
                         if (r is AiResult.Ok) {
@@ -518,6 +513,7 @@ fun ReadItApp(
                 val r = Route.Generate(generateWords)
                 GenerateArticleScreen(
                     words = r.words,
+                    thinking = settings.thinking,
                     initial = genTask?.takeIf { it.words == r.words },
                     generating = generating,
                     error = genError,
@@ -533,12 +529,8 @@ fun ReadItApp(
                         val req = task.requirement
                         val topic = task.topic
                         val blend = task.blend
-                        val thinking = when (task.thinkingIdx) {
-                            0 -> null
-                            1 -> "low"
-                            2 -> "high"
-                            else -> "max"
-                        }
+                        val api = settings.chatApi
+                        val apiKey = settings.apiKey
                         genTask = task
                         scope.launch {
                             generating = true
@@ -548,32 +540,27 @@ fun ReadItApp(
                             // 开启思考时思考链的token也计入这个上限
                             // 之前只按正文字数算，一开思考就被挤爆，于是400词也报太长被截断
                             val words = if (customLength.isNotBlank()) 600 else length
-                            val thinkBudget = when (thinking) {
-                                null -> 0
-                                "low" -> 1200
-                                "high" -> 3000
-                                else -> 6000
-                            }
+                            val thinkBudget = Thinking.budget(api.protocol, task.effort).generate
                             val jsonOverhead = 400 + r.words.size * 24
                             val maxTok = (words * 1.6f + jsonOverhead + thinkBudget)
                                 .toInt().coerceIn(1024, 16000)
                             val r2 = DeepSeekClient.chat(
-                                apiKey = settings.apiKey,
+                                apiKey = apiKey,
                                 systemPrompt = Prompt.GENERATE_SYSTEM,
                                 userPrompt = Prompt.generateUser(
                                     r.words, level, length,
                                     customLevel, customLength, req, topic, blend
                                 ),
                                 maxTokens = maxTok,
-                                model = settings.model,
+                                api = api,
                                 timeoutMs = 120_000,
-                                thinkingLevel = thinking,
+                                thinkingLevel = task.effort,
                                 tag = "GENERATE"
                             )
                             generating = false
                             when (r2) {
                                 is AiResult.Ok -> {
-                                    usageRepo.record("GENERATE", settings.model, r2.usage)
+                                    usageRepo.record("GENERATE", api.model, r2.usage)
                                     val g = parseGenerated(r2.content)
                                     if (g == null) {
                                         genError = "返回格式异常，再试一次"
@@ -599,14 +586,15 @@ fun ReadItApp(
                                     }
                                 }
                                 is AiResult.Fail -> {
-                                    genError = when (r2.kind) {
-                                        com.oracole.readit.data.ai.ErrorKind.NO_KEY -> "还没有配置 DeepSeek 密钥"
+                                    val message = when (r2.kind) {
+                                        com.oracole.readit.data.ai.ErrorKind.NO_KEY -> "还没有配置 API Key"
                                         com.oracole.readit.data.ai.ErrorKind.INVALID_KEY -> "密钥无效"
                                         com.oracole.readit.data.ai.ErrorKind.INSUFFICIENT_BALANCE -> "余额不足"
                                         com.oracole.readit.data.ai.ErrorKind.TIMEOUT -> "超时了，再试一次"
                                         com.oracole.readit.data.ai.ErrorKind.TRUNCATED -> "文章太长被截断了，把篇幅调小一点"
                                         else -> "生成失败，再试一次"
                                     }
+                                    genError = r2.withDetail(message)
                                     // 已经离开生成页时，错误只在页面里看不到，补一条全局提示
                                     if (!onPage("generate")) {
                                         Notify.show(genError ?: "生成失败")
@@ -632,6 +620,8 @@ fun ReadItApp(
                     val paras = remember(target.id) { splitParagraphs(target.content) }
                     TranslateArticleScreen(
                         articleId = target.id,
+                        thinking = settings.thinking,
+                        initial = translateTask?.takeIf { it.articleId == target.id },
                         title = target.title,
                         wordCount = target.wordCount,
                         paraCount = paras.size,
@@ -640,41 +630,40 @@ fun ReadItApp(
                         error = translateError,
                         onBack = { back() },
                         onStart = { req ->
+                            val api = settings.chatApi
+                            val apiKey = settings.apiKey
                             scope.launch {
                                 translatingArticle = true
                                 translateError = null
                                 translateProgress = null
                                 // 记住是哪篇文章，用户离开后点悬浮条能回到这个页面
-                                translateTargetId = req.articleId
+                                translateTask = req
                                 val style = if (req.customStyle.isNotBlank()) req.customStyle
                                 else when (req.styleIdx) {
                                     0 -> "忠实原文，结构语序尽量贴近"
                                     1 -> "通顺自然，像中文母语者写的"
                                     else -> "保留原文的语气、节奏和修辞"
                                 }
-                                val thinking = when (req.thinkingIdx) {
-                                    0 -> null; 1 -> "low"; 2 -> "high"; else -> "max"
-                                }
                                 val translator = ArticleTranslator(
-                                    apiKey = settings.apiKey,
-                                    model = settings.model,
+                                    apiKey = apiKey,
+                                    api = api,
                                     cache = cacheRepo,
                                     onUsage = { u ->
-                                        scope.launch { usageRepo.record("TRANS_ALL", settings.model, u) }
+                                        scope.launch { usageRepo.record("TRANS_ALL", api.model, u) }
                                     }
                                 )
                                 val outcome = translator.run(
                                     paragraphs = paras,
                                     mode = req.mode,
                                     style = style,
-                                    thinking = thinking,
+                                    thinking = req.effort,
                                     onProgress = { done, total ->
                                         translateProgress = done to total
                                     }
                                 )
                                 translatingArticle = false
                                 translateProgress = null
-                                translateTargetId = null
+                                translateTask = null
                                 when (outcome) {
                                     is ArticleTranslator.Outcome.Ok -> {
                                         val saved = runCatching {
@@ -779,7 +768,7 @@ fun ReadItApp(
                         dictRepo = dictRepo,
                         collectedState = collectedState,
                         apiKey = settings.apiKey,
-                        model = settings.model,
+                        api = settings.chatApi,
                         onBack = { back() },
                         onToggleFavorite = { scope.launch { repo.toggleFavorite(live.id) } },
                         onCollect = { w, ph, tr, sen, form, aiBase ->
@@ -868,7 +857,7 @@ fun ReadItApp(
                                     systemPrompt = Prompt.FORM_SYSTEM,
                                     userPrompt = Prompt.baseUser(w, ""),
                                     maxTokens = 600,
-                                    model = settings.model,
+                                    api = settings.chatApi,
                                     tag = "FORM"
                                 )
                                 if (r is AiResult.Ok) {
@@ -942,7 +931,7 @@ fun ReadItApp(
                                     systemPrompt = sys,
                                     userPrompt = usr,
                                     maxTokens = if (isTab) 640 else 600,
-                                    model = settings.model,
+                                    api = settings.chatApi,
                                     tag = if (isTab) "DETAIL_$key" else "DETAIL_ASK"
                                 )
                                 when (r) {
@@ -1185,7 +1174,7 @@ fun ReadItApp(
                                             systemPrompt = Prompt.SEARCH_ASK_SYSTEM,
                                             userPrompt = question,
                                             maxTokens = 900,
-                                            model = settings.model,
+                                            api = settings.chatApi,
                                             tag = "SEARCH_ASK"
                                         )
                                         when (r) {
@@ -1284,7 +1273,7 @@ fun ReadItApp(
                         "第 ${(it.first + 1).coerceAtMost(it.second)}/${it.second} 批"
                     } ?: "点击查看进度"
                 ) {
-                    translateTargetId?.let { go(Route.Translate(it)) }
+                    translateTask?.let { go(Route.Translate(it.articleId)) }
                 }
                 TaskPill(
                     visible = translatedReadyId != null,
