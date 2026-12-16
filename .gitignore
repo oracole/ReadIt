@@ -20,7 +20,7 @@ local.properties
 
 # 本地协作文档，不进仓库
 AGENTS.md
-refactor-plan.md
+ARCHITECTURE.md
 Vibe Coding Tips.md
 
 # 本地目录，不进仓库

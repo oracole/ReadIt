@@ -1,7 +1,10 @@
 package com.oracole.readit.ui.screen
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,7 +19,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -38,8 +44,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,10 +56,17 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.oracole.readit.ui.theme.Motion
 import com.oracole.readit.data.Article
 import com.oracole.readit.util.formatRelative
 import com.oracole.readit.util.formatWords
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,13 +95,22 @@ fun ShelfScreen(
     // 排序：0=最近阅读（仓库默认序）1=导入时间 2=标题
     var sortMode by rememberSaveable { mutableStateOf(0) }
     var sortMenu by remember { mutableStateOf(false) }
+    val favorited = articles.filter { it.isFavorite }
+    var openedId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openedIndex by rememberSaveable { mutableIntStateOf(-1) }
+
+    fun openArticle(article: Article) {
+        val rows = if (onlyFavorite) favorited else articles
+        openedIndex = if (sortMode == 0) rows.indexOfFirst { it.id == article.id } else -1
+        openedId = article.id.takeIf { openedIndex > 0 }
+        onOpen(article)
+    }
 
     fun exitSelect() { onSelectingChange(false); selected.clear() }
 
 
     androidx.activity.compose.BackHandler(enabled = selecting) { exitSelect() }
 
-    val favorited = articles.filter { it.isFavorite }
     val finishedCount = articles.count { it.isFinished || it.progressPercent >= 95 }
 
     Scaffold(
@@ -195,28 +219,26 @@ fun ShelfScreen(
                             )
                         }
                     } else {
-                        // 懒加载：只组合可见卡片，文章数增长不再拖慢切换
-                        // 底部留白给 FAB，末卡不被压
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 96.dp)
-                        ) {
-                            items(list, key = { it.id }) { a ->
-                                ArticleCard(
-                                    a = a,
-                                    selecting = selecting,
-                                    checked = a.id in selected,
-                                    onClick = {
-                                        if (selecting) {
-                                            if (a.id in selected) selected.remove(a.id)
-                                            else selected.add(a.id)
-                                        } else onOpen(a)
-                                    },
-                                    onLongClick = { if (!selecting) menuTarget = a },
-                                    onToggleFavorite = { onToggleFavorite(a) }
-                                )
-                                Spacer(Modifier.height(10.dp))
-                            }
+                        val promoted = list.first().takeIf {
+                            sortMode == 0 && favOnly == onlyFavorite && !selecting &&
+                                it.id == openedId && openedIndex in 1..list.lastIndex
+                        }
+                        ShelfArticleList(list, promoted, openedIndex, {
+                            if (openedId == promoted?.id) openedId = null
+                        }) { a ->
+                            ArticleCard(
+                                a = a,
+                                selecting = selecting,
+                                checked = a.id in selected,
+                                onClick = {
+                                    if (selecting) {
+                                        if (a.id in selected) selected.remove(a.id)
+                                        else selected.add(a.id)
+                                    } else openArticle(a)
+                                },
+                                onLongClick = { if (!selecting) menuTarget = a },
+                                onToggleFavorite = { onToggleFavorite(a) }
+                            )
                         }
                     }
                 }
@@ -228,7 +250,7 @@ fun ShelfScreen(
         ArticleActionSheet(
             article = target,
             onDismiss = { menuTarget = null },
-            onOpen = { menuTarget = null; onOpen(target) },
+            onOpen = { menuTarget = null; openArticle(target) },
             onRename = { menuTarget = null; renameTarget = target },
             onToggleFavorite = { menuTarget = null; onToggleFavorite(target) },
             onDelete = { menuTarget = null; deleteTarget = target },
@@ -262,6 +284,195 @@ fun ShelfScreen(
             },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } }
         )
+    }
+}
+
+/** 与词汇页标熟、卡片让位所用 animateItem() 默认位移一致的弹簧参数。 */
+private fun itemMoveSpring() = spring<IntOffset>(
+    stiffness = Spring.StiffnessMediumLow,
+    visibilityThreshold = IntOffset.VisibilityThreshold
+)
+
+/** 动画开始前把首位文章临时放回离开时的行号，只用于展示旧顺序。 */
+private fun restoreOldOrder(list: List<Article>, oldIndex: Int): List<Article> =
+    list.toMutableList().apply { add(oldIndex, removeAt(0)) }
+
+/** 上移卡片离开屏幕的终点：首行可见落回原偏移，首行在屏外则整行滑出上沿。 */
+private fun promotionEndY(landingVisible: Boolean, firstVisibleScrollOffset: Int, sourceSize: Int): Int =
+    if (landingVisible) -firstVisibleScrollOffset else -sourceSize
+
+/**
+ * 被点项移走后，新顺序里它下方卡片实际被视觉上推的起始距离。
+ * 列表能继续滚动时是整项高度；接近或到达底部时会被贴底 clamp，只取剩余滚动量。
+ */
+private fun belowShiftDistance(info: LazyListLayoutInfo, sourceSize: Int): Int {
+    val last = info.visibleItemsInfo.lastOrNull()
+    if (last == null || last.index != info.totalItemsCount - 1) return sourceSize
+    val remaining = info.viewportEndOffset - info.afterContentPadding - (last.offset + last.size)
+    return remaining.coerceIn(0, sourceSize)
+}
+
+/** 跟踪上移动画期间列表内容相对启动时的滚动位移，用同一可见项各帧的布局偏移求差。 */
+private class ShelfScrollTracker {
+    private val anchors = HashMap<Any, Int>()
+    private var started = false
+    var delta = 0
+        private set
+
+    fun reset() {
+        anchors.clear()
+        started = false
+        delta = 0
+    }
+
+    fun update(info: LazyListLayoutInfo): Int {
+        if (!started) {
+            started = true
+            delta = 0
+            for (item in info.visibleItemsInfo) anchors[item.key] = item.offset
+            return 0
+        }
+        val match = info.visibleItemsInfo.firstNotNullOfOrNull { item ->
+            anchors[item.key]?.let { item.offset - it }
+        }
+        if (match != null) delta = match
+        // 新进入视野的项也记作锚点，旧锚点滚出后仍能连续计算。
+        for (item in info.visibleItemsInfo) {
+            if (item.key !in anchors) anchors[item.key] = item.offset - delta
+        }
+        return delta
+    }
+}
+
+/** 启动动画所需的源行位置和锚定方式。 */
+private data class PromotionSource(
+    val offset: Int,
+    val size: Int,
+    val firstVisibleIndex: Int,
+    val firstVisibleScrollOffset: Int,
+    val needsAnchor: Boolean
+)
+
+/** 等返回转场后的布局稳定。源行不可见返回 null；需重定位首项且列表在滚动时等滑动停下再取。 */
+private suspend fun awaitPromotionSource(state: LazyListState, promotedId: Long): PromotionSource? {
+    while (true) {
+        val source = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == promotedId } ?: return null
+        val index = state.firstVisibleItemIndex
+        val scrollOffset = state.firstVisibleItemScrollOffset
+        // 只有需要重定位首项时 requestScrollToItem 才会打断滚动。
+        val needsAnchor = index == 0 || source.index == index
+        if (state.isScrollInProgress && needsAnchor) {
+            snapshotFlow { state.isScrollInProgress }.first { !it }
+            continue
+        }
+        return PromotionSource(source.offset, source.size, index, scrollOffset, needsAnchor)
+    }
+}
+
+/**
+ * 书架列表。从阅读页返回时先按旧顺序排回被点文章，再播放上移动画：
+ * - 飞行卡片复制到列表之后绘制并裁剪在文章区，因此能盖住其他卡片、滑进顶部控制区下方；
+ * - 手指滑动时叠加 [ShelfScrollTracker] 算出的滚动位移，卡片跟着列表走；
+ * - 被点项不是首个可见项时，新顺序中位于它下方的卡片用 listShift 统一上移，屏幕外新进入的也跟随。
+ */
+@Composable
+private fun ShelfArticleList(
+    list: List<Article>,
+    promoted: Article?,
+    oldIndex: Int,
+    onConsumed: () -> Unit,
+    card: @Composable (Article) -> Unit
+) {
+    val state = rememberLazyListState()
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val position = remember { Animatable(IntOffset.Zero, IntOffset.VectorConverter) }
+    val listShift = remember { Animatable(IntOffset.Zero, IntOffset.VectorConverter) }
+    val tracker = remember { ShelfScrollTracker() }
+    var movingHeight by remember { mutableIntStateOf(0) }
+    var followFullScroll by remember { mutableStateOf(false) }
+    var shiftBelow by remember { mutableStateOf(false) }
+    val moving = promoted != null && movingHeight > 0
+    val rows = remember(list, promoted, oldIndex, moving) {
+        if (promoted != null && !moving) restoreOldOrder(list, oldIndex) else list
+    }
+
+    LaunchedEffect(promoted?.id, lifecycle) {
+        if (promoted == null || lifecycle != Lifecycle.State.RESUMED) return@LaunchedEffect
+        // 等返回转场和旧顺序的布局完成。offset 可为负数，size 包括完整卡片和间距。
+        withFrameNanos { }
+        val start = awaitPromotionSource(state, promoted.id)
+        if (start == null) {
+            onConsumed()
+            return@LaunchedEffect
+        }
+        val landingVisible = start.firstVisibleIndex == 0
+        val end = promotionEndY(landingVisible, start.firstVisibleScrollOffset, start.size)
+        val belowShift = if (start.needsAnchor) 0 else belowShiftDistance(state.layoutInfo, start.size)
+        val shiftItems = belowShift > 0
+        position.snapTo(IntOffset(0, start.offset))
+        listShift.snapTo(IntOffset(0, belowShift))
+        tracker.reset()
+        followFullScroll = landingVisible
+        shiftBelow = shiftItems
+        try {
+            movingHeight = start.size
+            // 中途浏览时保持原首项的位置。只有首项自己飞走或需要露出新第一行时按行号定位。
+            if (start.needsAnchor) {
+                state.requestScrollToItem(start.firstVisibleIndex, start.firstVisibleScrollOffset)
+            }
+            coroutineScope {
+                // 与词汇页标熟和其他卡片让位时的 animateItem() 默认位移动画一致。
+                launch {
+                    position.animateTo(IntOffset(0, end), itemMoveSpring())
+                }
+                if (shiftItems) {
+                    // 被点项从原槽位移走，下方卡片整行上移；屏幕外新进入的项也读取这条位移。
+                    launch {
+                        listShift.animateTo(IntOffset.Zero, itemMoveSpring())
+                    }
+                }
+            }
+        } finally {
+            shiftBelow = false
+            movingHeight = 0
+            onConsumed()
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = state,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 96.dp)
+        ) {
+            itemsIndexed(rows, key = { _, a -> a.id }) { index, a ->
+                if (moving && a.id == promoted?.id) {
+                    Spacer(Modifier.height(with(LocalDensity.current) { movingHeight.toDp() }))
+                } else {
+                    val itemModifier = if (moving && shiftBelow && index > oldIndex) {
+                        Modifier.offset { IntOffset(0, listShift.value.y) }
+                    } else {
+                        Modifier.animateItem()
+                    }
+                    Column(itemModifier) {
+                        card(a)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+            }
+        }
+        if (moving) {
+            Box(Modifier.matchParentSize().clipToBounds()) {
+                Box(
+                    Modifier.offset {
+                        val scrollDelta = tracker.update(state.layoutInfo)
+                        val dy = if (followFullScroll) scrollDelta else minOf(scrollDelta, 0)
+                        val y = position.value.y + dy
+                        IntOffset(0, y)
+                    }
+                ) { card(promoted) }
+            }
+        }
     }
 }
 
@@ -375,8 +586,13 @@ private fun ArticleCard(
     onLongClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
+    val cardShape = MaterialTheme.shapes.medium
     Card(
-        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        shape = cardShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
             Modifier

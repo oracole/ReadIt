@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -88,6 +89,8 @@ fun VocabScreen(
 ) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val vocabListState = rememberLazyListState()
+    var pendingKnownScroll by remember { mutableStateOf<Triple<Long, Boolean, Pair<Int, Int>>?>(null) }
 
     // ---- 查词态 ----
     var searchActive by remember { mutableStateOf(false) }
@@ -203,6 +206,16 @@ fun VocabScreen(
 
     val learning = items.filter { !it.isKnown }
     val known = items.filter { it.isKnown }
+    val pendingScroll = pendingKnownScroll
+    if (pendingScroll != null && items.any { it.id == pendingScroll.first && it.isKnown == pendingScroll.second }) {
+        SideEffect {
+            vocabListState.requestScrollToItem(
+                index = pendingScroll.third.first,
+                scrollOffset = pendingScroll.third.second
+            )
+            pendingKnownScroll = null
+        }
+    }
     val shown = when (Filter.entries[filter]) {
         Filter.ALL -> items
         Filter.LEARNING -> learning
@@ -498,6 +511,7 @@ fun VocabScreen(
                     EmptyState(Filter.entries[f], Modifier.fillMaxSize())
                 } else {
                     LazyColumn(
+                        state = vocabListState,
                         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
@@ -524,7 +538,15 @@ fun VocabScreen(
                                         selected.add(v.id)
                                     }
                                 },
-                                onToggleKnown = { onSetKnown(v, !v.isKnown) }
+                                onToggleKnown = {
+                                    pendingKnownScroll = Triple(
+                                        v.id,
+                                        !v.isKnown,
+                                        vocabListState.firstVisibleItemIndex to
+                                            vocabListState.firstVisibleItemScrollOffset
+                                    )
+                                    onSetKnown(v, !v.isKnown)
+                                }
                             )
                             }
                         }
