@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * 单独一个 SQLite 文件，不和用户导入的词典混在一起，
  * 换词典时不能把收藏弄丢
  */
-class VocabDatabase(ctx: Context) : SQLiteOpenHelper(ctx, "vocab.db", null, 3) {
+class VocabDatabase(ctx: Context) : SQLiteOpenHelper(ctx, "vocab.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
@@ -47,8 +47,8 @@ class VocabDatabase(ctx: Context) : SQLiteOpenHelper(ctx, "vocab.db", null, 3) {
     }
 
     /**
-     * 词形 + 问 AI 历史。两张表只在 v3 之后才有，所以单独提取一个方法
-     * onCreate 和 onUpgrade 都调用，避免两处写重复的 DDL
+     * 附加表：词形、问 AI 历史、词级通用释义。
+     * 全部用 IF NOT EXISTS，onCreate 和 onUpgrade 都可重复调用
      */
     private fun createExtraTables(db: SQLiteDatabase) {
         // 词形：一个词一条，长期保存。AI 缓存会清空，这张表不该跟着丢
@@ -71,6 +71,16 @@ class VocabDatabase(ctx: Context) : SQLiteOpenHelper(ctx, "vocab.db", null, 3) {
             )
         """)
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_ask_word ON ai_ask(word, created_at DESC)")
+
+        // 词级通用释义：语境义查出的 dict_gloss 按词长期保存
+        // 和 AI 缓存分开，清缓存不丢；换词典也不丢
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS word_gloss (
+                word       TEXT PRIMARY KEY COLLATE NOCASE,
+                gloss      TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+        """)
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -83,8 +93,11 @@ class VocabDatabase(ctx: Context) : SQLiteOpenHelper(ctx, "vocab.db", null, 3) {
             db.execSQL("ALTER TABLE vocab ADD COLUMN forms TEXT")
         }
         // v2 -> v3：加 vocab_form 和 ai_ask 两张表
-        // 新表用 CREATE TABLE IF NOT EXISTS，老用户升级时不会因为表已存在而失败
+        // v3 -> v4：加 word_gloss；重复调用 createExtraTables 也安全
         if (old < 3) {
+            createExtraTables(db)
+        }
+        if (old < 4) {
             createExtraTables(db)
         }
     }

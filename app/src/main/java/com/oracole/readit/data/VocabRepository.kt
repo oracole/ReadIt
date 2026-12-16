@@ -604,6 +604,38 @@ class VocabRepository(private val ctx: Context) {
         Unit
     }
 
+    // ---------------- 词级通用释义 ----------------
+
+    /**
+     * 读语境义查出的通用释义。没有就返回 null
+     * 只有本地词典未收录时才会在界面上用到，词典永远优先
+     */
+    suspend fun loadGloss(word: String): String? = withContext(Dispatchers.IO) {
+        val key = glossKey(word)
+        if (key.isEmpty()) return@withContext null
+        helper.readableDatabase.rawQuery(
+            "SELECT gloss FROM word_gloss WHERE word=? COLLATE NOCASE",
+            arrayOf(key)
+        ).use { if (it.moveToFirst()) it.getString(0)?.takeIf { g -> g.isNotBlank() } else null }
+    }
+
+    /** 保存通用释义。空内容不写；同一个词后来的结果覆盖旧值 */
+    suspend fun saveGloss(word: String, gloss: String) = withContext(Dispatchers.IO) {
+        val key = glossKey(word)
+        val g = gloss.trim()
+        if (key.isEmpty() || g.isEmpty()) return@withContext
+        helper.writableDatabase.insertWithOnConflict(
+            "word_gloss", null,
+            ContentValues().apply {
+                put("word", key)
+                put("gloss", g)
+                put("updated_at", System.currentTimeMillis())
+            },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        Unit
+    }
+
     // ---------------- 问 AI 历史 ----------------
 
     data class AskRecord(
@@ -650,3 +682,10 @@ class VocabRepository(private val ctx: Context) {
  * 放在类外是为了单测能直接调
  */
 internal fun formLikePattern(word: String): String = "%,${word.trim().lowercase()},%"
+
+/**
+ * word_gloss 的键：小写、去首尾空格、合并内部多余空白
+ * 不归并词形：found 和 find 可能在不同语境里是不同词，按当前查询词存
+ */
+internal fun glossKey(word: String): String =
+    word.trim().lowercase().replace(Regex("\\s+"), " ")

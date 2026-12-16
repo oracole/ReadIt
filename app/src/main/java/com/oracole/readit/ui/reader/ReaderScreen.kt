@@ -111,7 +111,11 @@ fun ReaderScreen(
     onAddContext: (word: String, sentence: String, form: String?, base: String?) -> Unit =
         { _, _, _, _ -> },
     /** 把「当前点的形态」记到某个原形名下，用于详情页那行绿字 */
-    onAddForm: (base: String, form: String) -> Unit = { _, _ -> }
+    onAddForm: (base: String, form: String) -> Unit = { _, _ -> },
+    /** 读词级通用释义（本地词典未收录时兜底） */
+    onLoadGloss: suspend (String) -> String? = { null },
+    /** 语境义返回通用释义时写入绑定表 */
+    onSaveGloss: (word: String, gloss: String) -> Unit = { _, _ -> }
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -403,7 +407,70 @@ fun ReaderScreen(
     // 各项缓存
     val tabCache = remember { mutableStateMapOf<String, Any>() }
 
+    // 语境义里带出的通用释义：非空就按当前词绑定，供之后打开词卡/查词页兜底
+    fun saveSenseGloss(word: String, data: Any?) {
+        val gloss = (data as? com.oracole.readit.data.ai.SenseResult)?.dictGloss?.trim()
+        if (!gloss.isNullOrEmpty()) onSaveGloss(word, gloss)
+    }
+
     val model = api.model
+
+    // 词头原形按钮专用：独立轻量请求，只拿 base；不触发语境义
+    fun requestBase(lk: WordLookup) {
+        if (lk.baseLoading || !lk.baseForm.isNullOrBlank()) return
+        val ctx = lk.context?.takeIf { it.isNotBlank() } ?: lk.sentence
+        val key = senseKey(lk.word, lk.sentence, ctx, "LEMMA")
+
+        // 三道守卫和 requestTab 一致，避免把旧词/旧句子的结果写进当前卡片
+        fun writeBack(base: String?, loading: Boolean) {
+            val cur = lookup ?: return
+            if (!cur.word.equals(lk.word, ignoreCase = true)) return
+            if (cur.sentence != lk.sentence) return
+            if ((cur.context ?: cur.sentence) != (lk.context ?: lk.sentence)) return
+            lookup = cur.copy(baseForm = base, baseLoading = loading)
+        }
+
+        writeBack(lk.baseForm, true)
+        scope.launch {
+            val disk = cacheRepo?.get(lk.word, key, "LEMMA")
+            val cached = disk?.let { com.oracole.readit.data.ai.parseLemma(it)?.base }
+            if (cached != null) {
+                writeBack(cached, false)
+                return@launch
+            }
+            if (apiKey.isBlank()) {
+                writeBack(lk.baseForm, false)
+                cardToast = "还没有配置 DeepSeek 密钥"
+                return@launch
+            }
+            val r = DeepSeekClient.chat(
+                apiKey = apiKey,
+                systemPrompt = Prompt.LEMMA_SYSTEM,
+                userPrompt = Prompt.lemmaUser(lk.word, ctx),
+                maxTokens = 256,
+                api = api,
+                tag = "LEMMA"
+            )
+            when (r) {
+                is AiResult.Ok -> {
+                    val parsed = com.oracole.readit.data.ai.parseLemma(r.content)
+                    usageRepo?.record("LEMMA", model, r.usage)
+                    if (parsed != null) {
+                        cacheRepo?.put(lk.word, key, "LEMMA", r.content, model)
+                        writeBack(parsed.base, false)
+                    } else {
+                        writeBack(lk.baseForm, false)
+                        cardToast = "原形返回格式异常，再试一次"
+                    }
+                }
+                is AiResult.Fail -> {
+                    writeBack(lk.baseForm, false)
+                    cardToast = aiErrorText(r.kind)
+                }
+            }
+        }
+    }
+
     val requestTab: (WordLookup, SenseTab) -> Unit = remember(apiKey, api) {
         { lk, tab ->
             // AI看的是上句加当前句加下句，但界面显示和出处仍用单句
@@ -452,6 +519,7 @@ fun ReaderScreen(
                         val parsedDisk: Any? = parseByTab(tab, disk)
                         if (parsedDisk != null) {
                             tabCache[key] = parsedDisk
+                            if (tab == SenseTab.SENSE) saveSenseGloss(lk.word, parsedDisk)
                             writeBack(TabState.Ok(parsedDisk))
                             return@launch
                         }
@@ -489,6 +557,7 @@ fun ReaderScreen(
                             if (parsed != null) {
                                 tabCache[key] = parsed
                                 cacheRepo?.put(lk.word, key, tab.name, r.content, model)
+                                if (tab == SenseTab.SENSE) saveSenseGloss(lk.word, parsed)
                                 TabState.Ok(parsed)
                             }
                             else TabState.Err("返回格式异常，再点一次")
@@ -538,6 +607,7 @@ fun ReaderScreen(
         val key = senseKey(lk.word, lk.sentence, ctx, SenseTab.SENSE.name)
         val raw = repo.get(lk.word, key, SenseTab.SENSE.name) ?: return
         val parsed = com.oracole.readit.data.ai.parseSense(raw) ?: return
+        saveSenseGloss(lk.word, parsed)
         val cur = lookup ?: return
         // 和writeBack一样三道守卫，只比word会把A句的结果塞进B句的卡片
         if (!cur.word.equals(lk.word, ignoreCase = true)) return
@@ -640,8 +710,9 @@ fun ReaderScreen(
                 scope.launch {
                     prefillCachedSense(lk0)
                     val en = dictRepo.lookup(txt)
+                    val saved = if (en == null) onLoadGloss(txt) else null
                     if (lookup?.word == txt) {
-                        lookup = lookup?.copy(entry = en, loading = false)
+                        lookup = lookup?.copy(entry = en, savedGloss = saved, loading = false)
                     }
                 }
             },
@@ -865,8 +936,9 @@ fun ReaderScreen(
                         scope.launch {
                             prefillCachedSense(lk0)
                             val en = dictRepo.lookup(w)
+                            val saved = if (en == null) onLoadGloss(w) else null
                             if (lookup?.word == w) {
-                                lookup = lookup?.copy(entry = en, loading = false)
+                                lookup = lookup?.copy(entry = en, savedGloss = saved, loading = false)
                             }
                         }
                     }
@@ -1107,12 +1179,13 @@ fun ReaderScreen(
     // 单独放一个effect，放在onTabClick里的话，第一次点击时结果还没回来
     // base是null，记形态和精确补出处都会落空
     // key里不放collectedWords，addForm会改它，放进去会自己触发自己
-    LaunchedEffect(lookup?.word, lookup?.sense, settings.collectByBase) {
+    LaunchedEffect(lookup?.word, lookup?.sense, lookup?.baseForm, settings.collectByBase) {
         val cur = lookup ?: return@LaunchedEffect
-        val base = (cur.sense as? TabState.Ok)
-            ?.data?.let { (it as? com.oracole.readit.data.ai.SenseResult)?.base }
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
+        val base = cur.baseForm?.trim()?.takeIf { it.isNotBlank() }
+            ?: (cur.sense as? TabState.Ok)
+                ?.data?.let { (it as? com.oracole.readit.data.ai.SenseResult)?.base }
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
             ?: return@LaunchedEffect
         if (base.equals(cur.word, ignoreCase = true)) return@LaunchedEffect
         if (!settings.collectByBase) return@LaunchedEffect
@@ -1140,10 +1213,11 @@ fun ReaderScreen(
             onFavorite = {
                 if (lkBase in collectedState.value) {
             // 传当前语境的原形，found可能对应两条记录，需要精确指定删哪条
-                    val curBase = (lk.sense as? TabState.Ok)
-                        ?.data?.let { (it as? com.oracole.readit.data.ai.SenseResult)?.base }
-                        ?.trim()
-                        ?.takeIf { it.isNotBlank() }
+                    val curBase = lk.baseForm?.trim()?.takeIf { it.isNotBlank() }
+                        ?: (lk.sense as? TabState.Ok)
+                            ?.data?.let { (it as? com.oracole.readit.data.ai.SenseResult)?.base }
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() }
                     onUncollect(lkBase, curBase)
                     cardToast = "已取消收藏"
                 } else {
@@ -1152,16 +1226,17 @@ fun ReaderScreen(
                     val aiGloss = (lk.sense as? TabState.Ok)
                         ?.data?.let { (it as? com.oracole.readit.data.ai.SenseResult)?.dictGloss }
                         ?.takeIf { it.isNotBlank() }
-                    // AI结合上下文判定的原形，没有语境义结果时为空
-                    // 上层会退回到文章里的形态
-                    val aiBase = (lk.sense as? TabState.Ok)
-                        ?.data?.let { (it as? com.oracole.readit.data.ai.SenseResult)?.base }
-                        ?.trim()
-                        ?.takeIf { it.isNotBlank() }
+                    // AI结合上下文判定的原形：优先用原形按钮拿到的结果，
+                    // 其次是语境义里的 base；都没有时上层回退到文章里的形态
+                    val aiBase = lk.baseForm?.trim()?.takeIf { it.isNotBlank() }
+                        ?: (lk.sense as? TabState.Ok)
+                            ?.data?.let { (it as? com.oracole.readit.data.ai.SenseResult)?.base }
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() }
                     onCollect(
                         lk.word,
                         lk.entry?.phonetic,
-                        dictTrans ?: aiGloss ?: "",
+                        dictTrans ?: aiGloss ?: lk.savedGloss?.takeIf { it.isNotBlank() } ?: "",
                         lk.sentence,
                         lk.word,
                         aiBase
@@ -1201,6 +1276,11 @@ fun ReaderScreen(
                 if (willOpen && (st is TabState.Idle || st is TabState.Err)) {
                     requestTab(base, tab)
                 }
+            },
+            onRequestBase = {
+                // 独立轻量请求，不触发语境义，也不展开任何区块
+                val cur = lookup ?: return@DefinitionSheet
+                requestBase(cur)
             }
         )
     }

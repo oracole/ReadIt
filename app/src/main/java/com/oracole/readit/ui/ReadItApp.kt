@@ -811,6 +811,10 @@ fun ReadItApp(
                         onAddForm = { base, form ->
                             scope.launch { vocabRepo.addForm(base, form) }
                         },
+                        onLoadGloss = { w -> vocabRepo.loadGloss(w) },
+                        onSaveGloss = { w, g ->
+                            scope.launch { vocabRepo.saveGloss(w, g) }
+                        },
                         usageRepo = usageRepo,
                         cacheRepo = cacheRepo
                     )
@@ -1118,6 +1122,8 @@ fun ReadItApp(
     // 不走lookup的四级降级，搜索要的是准确命中
                                     // 而不是"猜一个最接近的"
                                     dictRepo.exactTranslation(q)
+                                        // 词典没有时，读语境义绑定过的通用释义
+                                        ?: vocabRepo.loadGloss(q)
                                 },
                                 collectedWords = collectedWords,
                                 selecting = vocabSelecting,

@@ -40,7 +40,6 @@ base 的写法：填「在这句话里，这个词实际属于哪个词」的原
 base 的大小写
 按照英语规则，需要大写的则保留大写，比如 Jack、GitHub、Android
 其它词一律小写，词在句子中的位置不影响大小写判断
-这个词本身就是原形时，base 与单词相同。
 
 dict_gloss 的写法：像词典条目那样给这个词的通用释义，一行一个词性，
 格式「词性缩写. 释义」，同一词性的多个义项用分号分隔，总长 ≤ 40 字。
@@ -65,7 +64,7 @@ dict_gloss：这个词组本身的通用义，像词典条目，格式「词性�
 
 输出 json（严格遵守，不要增删字段）：
 {
-  "base": "这个词组的原形，保留原有大小写",
+  "base": "这个词组的原形",
   "sense_here": "整个词组在这句话里的意思",
   "common": ["该词组的其他常见含义1", "该词组的其他常见含义2"],
   "pos": "整体词性，如 n. / adj. / phr.",
@@ -76,11 +75,29 @@ dict_gloss：这个词组本身的通用义，像词典条目，格式「词性�
 
 base 的写法：填这个词组的原形，动词要还原成原形，后面的介词或副词保持不变。
 gave up 填 give up，took care of 填 take care of，was looking forward to 填 look forward to。
-这个词组本身就是原形时，比如 quantum computing，base 与它相同。
 
 base 的大小写
 按照英语规则，需要大写的则保留大写，比如 GitHub Actions、Oxford University
 其它词一律小写，词在句子中的位置不影响大小写判断"""
+
+    /**
+     * 词头「查看原形」按钮专用：与语境义分开的轻量请求，只返回 base 字段。
+     * 判词元靠语境，不是机械去掉词尾；结果按 LEMMA 类型缓存。
+     */
+    const val LEMMA_SYSTEM = """你是英语词形还原助手。输出 json。
+
+任务：给出输入词或词组在这个语境中的原形，只返回 base 一个字段。
+
+规则：
+1. 按语境判断实际词元，不做机械去词尾：found 表示「建立」时原形仍是 found，表示「找到」时是 find；rose 表示「玫瑰」时仍是 rose，表示「升起」时是 rise。
+2. 输入可能是词组：整体还原，动词变原形，后面的介词或副词保持不变，如 gave up → give up，took care of → take care of。
+3. base 的大小写：专有名词、缩写、商标等英语规则必须大写的保留大写，如 GitHub、English；其它一律小写，即使位于句首也小写，如句首 Medicine → medicine。
+4. 不解释，不返回释义、词性等其它字段。
+
+输出 json（严格遵守，只有 base 字段）：
+{
+  "base": "原形"
+}"""
 
     const val ROOT_SYSTEM = RULES + """
 
@@ -489,6 +506,12 @@ base 的大小写
         append(baseUser(word, sentence)).append('\n')
         append("词典候选义：").append(dictGloss)
     }
+
+    /** 轻量原形请求：只给词/词组和上下文，不要求释义 */
+    fun lemmaUser(word: String, context: String): String = buildString {
+        append("单词或词组：").append(word).append('\n')
+        append("上下文：").append(context)
+    }
 }
 
 // ---------------- 解析 ----------------
@@ -557,6 +580,22 @@ data class SenseResult(
     val dictGloss: String = "",
     val confidence: String
 ) { val low: Boolean get() = confidence.equals("low", ignoreCase = true) }
+
+/** 轻量原形请求的结果，只含原形 */
+data class LemmaResult(val base: String)
+
+/**
+ * 只做去首尾空格、合并内部多余空白，不自动改大小写。
+ * 代码无法可靠判断专有名词，大小写由提示词约束；比较时再忽略大小写。
+ */
+internal fun normalizeLemmaBase(raw: String): String =
+    raw.trim().replace(Regex("\\s+"), " ")
+
+fun parseLemma(raw: String): LemmaResult? = runCatching {
+    val o = jsonObject(raw)
+    val base = normalizeLemmaBase(str(o, "base"))
+    if (base.isBlank()) null else LemmaResult(base)
+}.getOrNull()
 
 data class RootPart(val part: String, val meaning: String)
 data class RootResult(

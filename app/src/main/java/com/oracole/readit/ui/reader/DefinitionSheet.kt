@@ -1,6 +1,10 @@
 package com.oracole.readit.ui.reader
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -28,14 +32,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.oracole.readit.R
 import com.oracole.readit.data.DictEntry
 import com.oracole.readit.data.MatchKind
 import com.oracole.readit.ui.component.AlignedPair
@@ -72,10 +79,15 @@ data class WordLookup(
      */
     val context: String? = null,
     /**
-     * 原形（running → run）。收藏按原形归一，所以是否已收藏
-     * 必须用它来判断，用 word 的话，收过 run 再点 running 会显示未收藏
+     * 轻量原形请求返回的原形（running → run）。
+     * 收藏按原形归一，所以是否已收藏必须用它来判断，
+     * 用 word 的话，收过 run 再点 running 会显示未收藏
      */
     val baseForm: String? = null,
+    /** 轻量原形请求进行中 */
+    val baseLoading: Boolean = false,
+    /** 之前语境义查出来并绑定的通用释义，只在本地词典未收录时兜底 */
+    val savedGloss: String? = null,
     val entry: DictEntry? = null,
     val loading: Boolean = true,
     val openTabs: Set<SenseTab> = emptySet(),
@@ -96,9 +108,42 @@ fun DefinitionSheet(
     onDismiss: () -> Unit,
     onSpeak: () -> Unit,
     onFavorite: () -> Unit,
-    onTabClick: (SenseTab) -> Unit
+    onTabClick: (SenseTab) -> Unit,
+    /** 点词头切换按钮但还没有原形时，发一次独立的轻量原形请求 */
+    onRequestBase: () -> Unit = {}
 ) {
     val t = readerTheme
+
+    // 只切换词头大字，不改音标、释义、例句
+    var showBase by remember(lookup.word, lookup.sentence) { mutableStateOf(false) }
+    var pendingLemma by remember(lookup.word, lookup.sentence) { mutableStateOf(false) }
+    val senseBase = (lookup.sense as? TabState.Ok)
+        ?.data?.let { (it as? SenseResult)?.base }
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+    val lemmaBase = lookup.baseForm?.trim()?.takeIf { it.isNotBlank() }
+    // 轻量请求结果优先；已经查过语境义时也能直接复用其中的 base
+    val baseCandidate = lemmaBase ?: senseBase
+    // 只差大小写视为同一个词：Medicine 与 medicine 不切换、不显示箭头
+    val hasOtherBase = baseCandidate != null &&
+        !baseCandidate.equals(lookup.word.trim(), ignoreCase = true)
+    val lemmaLoading = lookup.baseLoading || pendingLemma
+    // 按钮永远可点，不再因为“原形和当前词相同”而置灰。
+    // 旧写法（回退用）：lemmaEnabled = hasOtherBase || senseKnown；
+    // IconButton(enabled = lemmaEnabled)，禁用时 tint 降到 secondary.copy(alpha = 0.28f)。
+    val lemmaTint = if (showBase && hasOtherBase) MaterialTheme.colorScheme.primary
+        else t.secondary.copy(alpha = 0.7f)
+
+    // 用户在按钮上发起请求后，结果回来再自动切到原形；原形相同则只结束等待
+    LaunchedEffect(lemmaBase, lookup.baseLoading) {
+        if (!pendingLemma) return@LaunchedEffect
+        if (hasOtherBase) {
+            showBase = true
+            pendingLemma = false
+        } else if (!lookup.baseLoading) {
+            pendingLemma = false
+        }
+    }
     val appear by animateFloatAsState(
         targetValue = 1f,
         animationSpec = spring(
@@ -159,15 +204,65 @@ fun DefinitionSheet(
             // ---- 词头 ----
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        lookup.word,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontFamily = FontFamily.Serif,
-                        color = t.text
-                    )
+                    val shownWord = if (showBase && hasOtherBase) baseCandidate ?: lookup.word else lookup.word
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AnimatedContent(
+                            targetState = shownWord,
+                            transitionSpec = {
+                                (slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(180))) togetherWith
+                                    (slideOutVertically(tween(180)) { -it / 2 } + fadeOut(tween(160)))
+                            },
+                            label = "lemmaWord"
+                        ) { w ->
+                            Text(
+                                w,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontFamily = FontFamily.Serif,
+                                color = t.text
+                            )
+                        }
+                        // 原形标记：只在这一状态出现，不带文案
+                        AnimatedVisibility(visible = showBase && hasOtherBase) {
+                            Icon(
+                                painterResource(R.drawable.ic_lemma_back),
+                                contentDescription = "原形标记",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 8.dp).size(18.dp)
+                            )
+                        }
+                    }
                     lookup.entry?.phonetic?.let {
                         Spacer(Modifier.height(2.dp))
                         Text("/$it/", style = MaterialTheme.typography.bodyMedium, color = t.secondary)
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        when {
+                            showBase -> showBase = false
+                            hasOtherBase -> showBase = true
+                            lemmaLoading -> Unit
+                            baseCandidate == null -> {
+                                pendingLemma = true
+                                onRequestBase()
+                            }
+                            // 原形和当前词相同（含只差大小写）：可点，但不变字
+                            else -> Unit
+                        }
+                    }
+                ) {
+                    if (lemmaLoading) {
+                        CircularProgressIndicator(
+                            Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = lemmaTint
+                        )
+                    } else {
+                        Icon(
+                            painterResource(R.drawable.ic_lemma_swap),
+                            contentDescription = if (showBase) "恢复原词" else "显示原形",
+                            tint = lemmaTint
+                        )
                     }
                 }
                 IconButton(onClick = onSpeak) {
@@ -209,9 +304,11 @@ fun DefinitionSheet(
                 else -> {
                     // 词典没有，但 AI 语境义通常已经给出了一份词典式释义
                     // 有就直接用，不再显示未收录占位，用户要的是意思，不是免责声明
-                    val gloss = (lookup.sense as? TabState.Ok)
+                    val senseGloss = (lookup.sense as? TabState.Ok)
                         ?.data?.let { (it as? SenseResult)?.dictGloss }
                         ?.takeIf { it.isNotBlank() }
+                    // 当前语境义优先，其次是之前绑定在这个词上的通用释义
+                    val gloss = senseGloss ?: lookup.savedGloss?.takeIf { it.isNotBlank() }
                     if (gloss != null) {
                         Text(gloss, style = MaterialTheme.typography.bodyLarge,
                             lineHeight = 26.sp, color = t.text)
