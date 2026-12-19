@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontFamily
@@ -199,23 +200,28 @@ fun ShelfScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 96.dp)
                         ) {
-                            items(list, key = { it.id }) { a ->
-                                Column(Modifier.animateItem()) {
-                                    ArticleCard(
-                                        a = a,
-                                        selecting = selecting,
-                                        checked = a.id in selected,
-                                        onClick = {
-                                            if (selecting) {
-                                                if (a.id in selected) selected.remove(a.id)
-                                                else selected.add(a.id)
-                                            } else onOpen(a)
-                                        },
-                                        onLongClick = { if (!selecting) menuTarget = a },
-                                        onToggleFavorite = { onToggleFavorite(a) }
-                                    )
-                                    Spacer(Modifier.height(10.dp))
-                                }
+                            itemsIndexed(list, key = { _, a -> a.id }) { index, a ->
+                                ArticleCard(
+                                    a = a,
+                                    selecting = selecting,
+                                    checked = a.id in selected,
+                                    shape = RoundedCornerShape(
+                                        topStart = if (index == 0) 12.dp else 0.dp,
+                                        topEnd = if (index == 0) 12.dp else 0.dp,
+                                        bottomStart = if (index == list.lastIndex) 12.dp else 0.dp,
+                                        bottomEnd = if (index == list.lastIndex) 12.dp else 0.dp
+                                    ),
+                                    showDivider = index < list.lastIndex,
+                                    modifier = Modifier.animateItem(),
+                                    onClick = {
+                                        if (selecting) {
+                                            if (a.id in selected) selected.remove(a.id)
+                                            else selected.add(a.id)
+                                        } else onOpen(a)
+                                    },
+                                    onLongClick = { if (!selecting) menuTarget = a },
+                                    onToggleFavorite = { onToggleFavorite(a) }
+                                )
                             }
                         }
                     }
@@ -389,16 +395,18 @@ private fun ArticleCard(
     a: Article,
     selecting: Boolean,
     checked: Boolean,
+    shape: Shape,
+    showDivider: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
-    val cardShape = MaterialTheme.shapes.medium
-    Card(
-        shape = cardShape,
-        modifier = Modifier
+    Column(
+        modifier
             .fillMaxWidth()
-            .clip(cardShape)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
@@ -467,6 +475,12 @@ private fun ArticleCard(
                     )
                 }
             }
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 27.dp, end = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
         }
     }
 }

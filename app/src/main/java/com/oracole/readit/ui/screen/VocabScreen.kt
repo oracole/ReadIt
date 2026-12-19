@@ -3,6 +3,7 @@ package com.oracole.readit.ui.screen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -52,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +62,15 @@ import com.oracole.readit.data.VocabItem
 import com.oracole.readit.ui.component.AiAnswerCard
 
 private enum class Filter(val label: String) { ALL("全部"), LEARNING("生词"), KNOWN("熟词") }
+
+/** 标熟/退回后待修正的滚动位置，带上所属筛选，避免把请求应用到别的筛选列表上。 */
+private data class PendingKnownScroll(
+    val id: Long,
+    val targetKnown: Boolean,
+    val filter: Filter,
+    val index: Int,
+    val offset: Int
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,8 +100,17 @@ fun VocabScreen(
 ) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val vocabListState = rememberLazyListState()
-    var pendingKnownScroll by remember { mutableStateOf<Triple<Long, Boolean, Pair<Int, Int>>?>(null) }
+    // 三个筛选页在 AnimatedContent 切换时可能同时存在，必须各用一份滚动状态；
+    // 共用一个会在测量时互相改写滚动位置，快速连点筛选会无限重排直到 ANR。
+    val allListState = rememberLazyListState()
+    val learningListState = rememberLazyListState()
+    val knownListState = rememberLazyListState()
+    fun listStateFor(f: Filter) = when (f) {
+        Filter.ALL -> allListState
+        Filter.LEARNING -> learningListState
+        Filter.KNOWN -> knownListState
+    }
+    var pendingKnownScroll by remember { mutableStateOf<PendingKnownScroll?>(null) }
 
     // ---- 查词态 ----
     var searchActive by remember { mutableStateOf(false) }
@@ -207,11 +227,11 @@ fun VocabScreen(
     val learning = items.filter { !it.isKnown }
     val known = items.filter { it.isKnown }
     val pendingScroll = pendingKnownScroll
-    if (pendingScroll != null && items.any { it.id == pendingScroll.first && it.isKnown == pendingScroll.second }) {
+    if (pendingScroll != null && items.any { it.id == pendingScroll.id && it.isKnown == pendingScroll.targetKnown }) {
         SideEffect {
-            vocabListState.requestScrollToItem(
-                index = pendingScroll.third.first,
-                scrollOffset = pendingScroll.third.second
+            listStateFor(pendingScroll.filter).requestScrollToItem(
+                index = pendingScroll.index,
+                scrollOffset = pendingScroll.offset
             )
             pendingKnownScroll = null
         }
@@ -465,27 +485,85 @@ fun VocabScreen(
                 ) + fadeOut()
             ) {
             Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.alpha(if (selecting) 0.4f else 1f)) {
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    val defaults = SegmentedButtonDefaults.colors()
-                    val filterColors = defaults.copy(
-                        disabledInactiveBorderColor = defaults.disabledActiveBorderColor
+            // 下划线标签：三项等宽，选中主色文字 + 数字小徽标，底部短指示条滑动
+            Column(Modifier.fillMaxWidth().alpha(if (selecting) 0.4f else 1f)) {
+                BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp)) {
+                    val tabWidth = maxWidth / 3
+                    val indicatorX by animateDpAsState(
+                        targetValue = tabWidth * filter + (tabWidth - 46.dp) / 2,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "vocabFilterIndicator"
                     )
-                    listOf(
-                        "全部 ${items.size}",
-                        "生词 ${learning.size}",
-                        "熟词 ${known.size}"
-                    ).forEachIndexed { i, label ->
-                        SegmentedButton(
-                            selected = filter == i,
-                            enabled = !selecting,
-                            colors = filterColors,
-                            onClick = { filter = i; onFilterChange(i) },
-                            shape = SegmentedButtonDefaults.itemShape(i, 3)
-                        ) { Text(label) }
+                    // 底部细分隔线
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    )
+                    Row(Modifier.fillMaxSize()) {
+                        listOf(
+                            "全部" to items.size,
+                            "生词" to learning.size,
+                            "熟词" to known.size
+                        ).forEachIndexed { i, (label, count) ->
+                            val selected = filter == i
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable(enabled = !selecting) {
+                                        filter = i
+                                        onFilterChange(i)
+                                    },
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.08f)
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        "$count",
+                                        fontSize = 11.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                            }
+                        }
                     }
+                    // 选中指示条
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .offset(x = indicatorX)
+                            .width(46.dp)
+                            .height(3.dp)
+                            .background(
+                                MaterialTheme.colorScheme.primary,
+                                RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
+                            )
+                    )
                 }
             }
 
@@ -502,16 +580,18 @@ fun VocabScreen(
                 },
                 label = "vocabFilter"
             ) { f ->
-                val list = when (Filter.entries[f]) {
+                val currentFilter = Filter.entries[f]
+                val listState = listStateFor(currentFilter)
+                val list = when (currentFilter) {
                     Filter.ALL -> items
                     Filter.LEARNING -> learning
                     Filter.KNOWN -> known
                 }
                 if (list.isEmpty()) {
-                    EmptyState(Filter.entries[f], Modifier.fillMaxSize())
+                    EmptyState(currentFilter, Modifier.fillMaxSize())
                 } else {
                     LazyColumn(
-                        state = vocabListState,
+                        state = listState,
                         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
@@ -539,11 +619,12 @@ fun VocabScreen(
                                     }
                                 },
                                 onToggleKnown = {
-                                    pendingKnownScroll = Triple(
-                                        v.id,
-                                        !v.isKnown,
-                                        vocabListState.firstVisibleItemIndex to
-                                            vocabListState.firstVisibleItemScrollOffset
+                                    pendingKnownScroll = PendingKnownScroll(
+                                        id = v.id,
+                                        targetKnown = !v.isKnown,
+                                        filter = currentFilter,
+                                        index = listState.firstVisibleItemIndex,
+                                        offset = listState.firstVisibleItemScrollOffset
                                     )
                                     onSetKnown(v, !v.isKnown)
                                 }
