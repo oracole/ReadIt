@@ -161,6 +161,16 @@ fun ReaderScreen(
     val density = LocalDensity.current
     val statusBarInsets = WindowInsets.statusBars
 
+    // 段间距等于行高乘0.75
+    // 0.75不是拍的，对主流博客排版实测，段距除以行高等于0.754
+    // 原来写死14dp，26sp时行高57sp、段距还是14dp，段落会粘成一片
+    val paraGap = remember(settings.fontSize, settings.lineHeight) {
+        // 用dp不用sp，Modifier.height要Dp，而且段间距不该随系统字体缩放二次放大
+        (settings.fontSize * settings.lineHeight * 0.75f).dp
+    }
+    // 段落项高度含段间距，换算段内比例时扣掉它，只按文字高度算
+    val gapPx = with(density) { paraGap.toPx() }
+
     fun exitSelection() {
         selecting = false
         picked = emptyList()
@@ -216,13 +226,40 @@ fun ReaderScreen(
     val paragraphs = remember(paraList) { paraList.map { it.first } }
     val offsets = remember(paraList) { IntArray(paraList.size) { paraList[it].second } }
 
-    // 恢复上次位置
+    val total = article.charCount
+
+    // 当前读到第几个字符
+    // 段首偏移 + 段内按文字高度的比例，和恢复时用同一套换算
+    fun readOffsetNow(): Int {
+        if (total <= 0 || offsets.isEmpty()) return 0
+        val idx = listState.firstVisibleItemIndex
+        // 首项可能落在列表末尾的「完」那一项上，按全文末尾算
+        if (idx >= offsets.size) return total
+        val itemH = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == idx }?.size ?: 0
+        val textH = if (itemH > 0) (itemH.toFloat() - gapPx).coerceAtLeast(1f) else 0f
+        val frac = if (textH <= 0f) 0f
+        else (listState.firstVisibleItemScrollOffset.toFloat() / textH).coerceIn(0f, 1f)
+        return offsetAt(offsets, total, idx, frac)
+    }
+
+    // 真正要写回文章的偏移
+    // 滑到底或整篇一屏装得下就直接记全文末尾，
+    // 否则只记首段起点的话，库里永远是97%，下次打开又跳回97%
+    fun progressOffsetToSave(): Int {
+        if (total <= 0) return 0
+        if (!listState.canScrollForward) return total
+        return readOffsetNow()
+    }
+
+    // 恢复上次位置：段落序号 + 段内比例
+    // 只滚到段首会把段内精确位置丢掉，退出又把段首写回去，进度只减不增
     var restored by remember(article.id) { mutableStateOf(false) }
     LaunchedEffect(offsets, article.id) {
-        if (!restored && article.progressOffset > 0 && offsets.isNotEmpty()) {
-            val idx = offsets.indexOfLast { it <= article.progressOffset }.coerceAtLeast(0)
-            if (idx > 0) listState.scrollToItem(idx)
-            restored = true
+        if (restored || offsets.isEmpty()) return@LaunchedEffect
+        restored = true
+        if (article.progressOffset > 0) {
+            scrollToAnchor(listState, offsets, total, article.progressOffset, gapPx)
         }
     }
 
@@ -250,7 +287,7 @@ fun ReaderScreen(
         if (jumped) return@LaunchedEffect
         jumped = true
         // 记住跳走前的阅读位置，供回到阅读进度使用
-        val prev = offsets.getOrNull(listState.firstVisibleItemIndex) ?: 0
+        val prev = readOffsetNow()
         val idx = offsets.indexOfLast { it <= a.second.first }.coerceAtLeast(0)
         // 动画滚动到目标段
         listState.animateScrollToItem(idx)
@@ -263,60 +300,10 @@ fun ReaderScreen(
     }
 
     // ---- 进度 ----
-    // 旧算法用首段起点除以全文长度，有两个毛病
-    // 一是短文只有一段不能滚，起点恒为0，永远0%
-    // 二是长文滑到底时首项是最后一段，其起点必然小于全长，卡在97%或98%
-    // 现在改为能滚就以已滚到底判100%，不能滚即视为已读完
+    // 顶栏显示和保存用同一口径：保存值 / 全文长度
+    // 原来顶栏分母扣掉一屏，总比书架高几个点，退出看起来就像掉了进度
     var savedPct by remember { mutableStateOf(article.progress) }
     var scrollable by remember { mutableStateOf(false) }
-
-    // 视口里现在装了多少字符
-    // 按可见项的像素占比加权累加，是实测值不是估的
-    // 本项目正文只有纯文本段落，没有图片或代码块，所以按比例换算没有偏差
-    fun visibleCharsNow(): Int {
-        val info = listState.layoutInfo
-        val vp = info.viewportEndOffset - info.viewportStartOffset
-        if (vp <= 0) return 0
-        var acc = 0f
-        for (item in info.visibleItemsInfo) {
-            val len = when {
-                item.index + 1 < offsets.size -> offsets[item.index + 1] - offsets[item.index]
-                else -> article.charCount - (offsets.getOrNull(item.index) ?: article.charCount)
-            }
-            if (len <= 0 || item.size <= 0) continue
-            val top = maxOf(item.offset, info.viewportStartOffset)
-            val bottom = minOf(item.offset + item.size, info.viewportEndOffset)
-            if (bottom > top) acc += len * (bottom - top).toFloat() / item.size
-        }
-        return acc.toInt().coerceAtLeast(0)
-    }
-
-    // 当前读到第几个字符
-    // 不能只取首段起点，短文章只有一两段时，进度只会在0%、50%、100%之间跳
-    // 这里加上在首段里滚了百分之几的比例，首段600字滚过一半，就算读了300字
-    fun readOffsetNow(): Int {
-        val total = article.charCount
-        if (total <= 0) return 0
-        val idx = listState.firstVisibleItemIndex
-        val base = offsets.getOrNull(idx) ?: return 0
-        val nextOff = offsets.getOrNull(idx + 1) ?: total
-        val paraLen = (nextOff - base).coerceAtLeast(0)
-        val itemH = listState.layoutInfo.visibleItemsInfo
-            .firstOrNull { it.index == idx }?.size ?: 0
-        val frac = if (itemH <= 0) 0f
-        else (listState.firstVisibleItemScrollOffset.toFloat() / itemH).coerceIn(0f, 1f)
-        return (base + paraLen * frac).toInt().coerceIn(0, total)
-    }
-
-    // 真正要写回文章的偏移
-    // 滑到底或整篇一屏装得下就直接记全文末尾，
-    // 否则只记首段起点的话，库里永远是97%，下次打开又跳回97%
-    fun progressOffsetToSave(): Int {
-        val total = article.charCount
-        if (total <= 0) return 0
-        if (!listState.canScrollForward) return total
-        return readOffsetNow()
-    }
 
     LaunchedEffect(listState, paragraphs.size) {
         snapshotFlow {
@@ -328,27 +315,10 @@ fun ReaderScreen(
                 if (listState.canScrollBackward) 1 else 0
             )
         }.collect { v ->
-            val canFwd = v[2] == 1
-            val moved = v[3] == 1 || v[1] > 0
-            val total = article.charCount
-            scrollable = canFwd || moved
-            val pct = when {
-                total <= 0 -> 0f
-                // 不能滚 = 一屏装得下 = 整篇都看得见
-                !scrollable -> 1f
-                // 已经滚到底
-                !canFwd -> 1f
-                else -> {
-                    // 分母扣掉视口里这一屏，滚到底时分子正好到total，
-                    // 进度自然等于1，不会再出现75%直接跳100%
-                    // 上限封在0.99，分母扣了一屏，滚到末段时算出来可能已经大于等于1，
-                    // 但此时还能继续滚，正文下面还有段间距和末尾那条线
-                    // 提前显示100%会让用户觉得还没到底就完了
-                    // 真正到底由上面的!canFwd分支给1，只差这1%，看不出来
-                    val denom = (total - visibleCharsNow()).coerceAtLeast(1)
-                    (readOffsetNow().toFloat() / denom).coerceIn(0f, 0.99f)
-                }
-            }
+            // 能往前或往后滚都算长文；短文一屏装得下时两者都为假
+            scrollable = v[2] == 1 || v[3] == 1
+            val pct = if (total <= 0) 0f
+            else progressOffsetToSave().toFloat() / total
             // 按整数百分比节流，不加的话每滚一个像素都改状态，顶栏会一直重组
             if ((savedPct * 100).toInt() != (pct * 100).toInt()) savedPct = pct
         }
@@ -578,13 +548,6 @@ fun ReaderScreen(
             lineHeight = (settings.fontSize * settings.lineHeight).sp,
             fontFamily = readingFamily ?: FontFamily.Serif
         )
-    }
-    // 段间距等于行高乘0.75
-    // 0.75不是拍的，对主流博客排版实测，段距除以行高等于0.754
-    // 原来写死14dp，26sp时行高57sp、段距还是14dp，段落会粘成一片
-    val paraGap = remember(settings.fontSize, settings.lineHeight) {
-        // 用dp不用sp，Modifier.height要Dp，而且段间距不该随系统字体缩放二次放大
-        (settings.fontSize * settings.lineHeight * 0.75f).dp
     }
     val highlightColor = remember(t) { t.text.copy(alpha = 0.14f) }
     val underlineColor = remember(t) { t.text.copy(alpha = 0.55f) }
@@ -1036,9 +999,8 @@ fun ReaderScreen(
             Surface(
                 onClick = {
                     val off = returnOffset ?: return@Surface
-                    val idx = offsets.indexOfLast { it <= off }.coerceAtLeast(0)
                     scope.launch {
-                        listState.animateScrollToItem(idx)
+                        scrollToAnchor(listState, offsets, total, off, gapPx)
                         returnOffset = null
                     }
                 },
@@ -1179,7 +1141,7 @@ fun ReaderScreen(
     // 单独放一个effect，放在onTabClick里的话，第一次点击时结果还没回来
     // base是null，记形态和精确补出处都会落空
     // key里不放collectedWords，addForm会改它，放进去会自己触发自己
-    LaunchedEffect(lookup?.word, lookup?.sense, lookup?.baseForm, settings.collectByBase) {
+    LaunchedEffect(lookup?.word, lookup?.sense, lookup?.baseForm) {
         val cur = lookup ?: return@LaunchedEffect
         val base = cur.baseForm?.trim()?.takeIf { it.isNotBlank() }
             ?: (cur.sense as? TabState.Ok)
@@ -1188,7 +1150,6 @@ fun ReaderScreen(
                 ?.takeIf { it.isNotBlank() }
             ?: return@LaunchedEffect
         if (base.equals(cur.word, ignoreCase = true)) return@LaunchedEffect
-        if (!settings.collectByBase) return@LaunchedEffect
 
     // 已收藏的词，把当前形态记到原形那条下面，详情页那行绿字靠它
         onAddForm(base, cur.word)

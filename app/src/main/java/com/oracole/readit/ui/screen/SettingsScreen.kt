@@ -99,26 +99,7 @@ fun SettingsScreen(
                 }
             }
 
-            item { GroupTitle("词形") }
-            // 两个开关解决的是同一件事，放在一起让人自己判断用哪个
-            // 都开也能用，只是按原形收藏已经保证词表里就是原形了
-            // 详情页再列一遍词形就是重复
-            item {
-                SwitchRow(
-                    title = "按原形收藏",
-                    desc = "在文章里收藏时，收藏选中单词的原形，而非文章中的形态",
-                    checked = readerSettings.collectByBase,
-                    onChange = { readerSettings.updateCollectByBase(it) }
-                )
-            }
-            item {
-                SwitchRow(
-                    title = "详情页显示词形",
-                    desc = "在详情页列出这个词的词性及各词性对应的原形",
-                    checked = readerSettings.showWordForms,
-                    onChange = { readerSettings.updateShowWordForms(it) }
-                )
-            }
+            // 「词形」组已删除：收藏固定按原形归一，详情页不再显示词形区块
 
             item { GroupTitle("界面") }
             item {
@@ -211,40 +192,6 @@ private fun GroupTitle(text: String) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)
     )
-}
-
-/**
- * 带说明文字的开关行
- *
- * 整行可点，点哪都能切换，只让 Switch 本身响应太小
- * 关闭状态说明也一直显示，不用点开才知道这一项干什么
- */
-@Composable
-private fun SwitchRow(
-    title: String,
-    desc: String,
-    checked: Boolean,
-    onChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onChange(!checked) }
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                desc,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
 }
 
 @Composable

@@ -578,32 +578,6 @@ class VocabRepository(private val ctx: Context) {
         load()
     }
 
-    // ---------------- 词形 ----------------
-
-    /**
-     * 读缓存的词形。没有就返回 null
-     * 和 AI 缓存不同：这里长期保存，清缓存不会丢
-     */
-    suspend fun loadForms(word: String): String? = withContext(Dispatchers.IO) {
-        helper.readableDatabase.rawQuery(
-            "SELECT payload FROM vocab_form WHERE word=? COLLATE NOCASE",
-            arrayOf(word.lowercase())
-        ).use { if (it.moveToFirst()) it.getString(0) else null }
-    }
-
-    suspend fun saveForms(word: String, payload: String) = withContext(Dispatchers.IO) {
-        helper.writableDatabase.insertWithOnConflict(
-            "vocab_form", null,
-            ContentValues().apply {
-                put("word", word.lowercase())
-                put("payload", payload)
-                put("created_at", System.currentTimeMillis())
-            },
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
-        Unit
-    }
-
     // ---------------- 词级通用释义 ----------------
 
     /**

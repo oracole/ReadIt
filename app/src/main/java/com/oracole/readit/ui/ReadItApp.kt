@@ -773,16 +773,15 @@ fun ReadItApp(
                         onToggleFavorite = { scope.launch { repo.toggleFavorite(live.id) } },
                         onCollect = { w, ph, tr, sen, form, aiBase ->
                             scope.launch {
-                                // 只有开关打开才用AI给的原形
+                                // 收藏固定按原形归一，不再有开关
                                 //
                                 // 原来这里还有一个 takeIf 把和原文只差大小写的 base 过滤掉，
                                 // 那是个错误。These are 和 these are 被判定相同，base 变成 null，
                                 // 收藏时就回落到原文的写法，display_word 变成大写的 These are
                                 // 归约与否由 collect() 内部判断，这里原样传下去
-                                val b = if (readerSettings.collectByBase) aiBase else null
                                 collectNormalized(
                                     w, ph, tr, sen, live.id, live.title, form,
-                                    base = b
+                                    base = aiBase
                                 )
                             }
                         },
@@ -846,32 +845,9 @@ fun ReadItApp(
                         onOpenContext = { articleId, sentence, word ->
                             go(Route.Reader(articleId, sentence, word))
                         },
-                        showForms = readerSettings.showWordForms,
-                        aiReady = settings.apiKey.isNotBlank(),
-                        loadForms = { w -> vocabRepo.loadForms(w) },
                         loadAsks = { w -> vocabRepo.loadAsks(w) },
                         addAsk = { w, q, a -> vocabRepo.addAsk(w, q, a) },
                         deleteAsk = { id -> vocabRepo.deleteAsk(id) },
-                        fetchForms = { w ->
-                            if (settings.apiKey.isBlank()) {
-                                null
-                            } else {
-                                val r = DeepSeekClient.chat(
-                                    apiKey = settings.apiKey,
-                                    systemPrompt = Prompt.FORM_SYSTEM,
-                                    userPrompt = Prompt.baseUser(w, ""),
-                                    maxTokens = 600,
-                                    api = settings.chatApi,
-                                    tag = "FORM"
-                                )
-                                if (r is AiResult.Ok) {
-                                    usageRepo.record("FORM", settings.model, r.usage)
-    // 原文落库，长期保存，和AI缓存分开，清缓存不丢
-                                    vocabRepo.saveForms(w, r.content)
-                                    com.oracole.readit.data.ai.parseForms(r.content)
-                                } else null
-                            }
-                        },
                         onAsk = { key ->
                         // key是ROOT、COLLO、EXAMPLE、PHONETIC，或用户自由输入的问题
                         // 四项复用词卡那套提示词，自由输入走ASK_SYSTEM

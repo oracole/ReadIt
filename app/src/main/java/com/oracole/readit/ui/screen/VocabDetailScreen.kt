@@ -44,7 +44,6 @@ import com.oracole.readit.ui.component.AiRootBlock
 import com.oracole.readit.ui.component.AiColloBlock
 import com.oracole.readit.ui.component.AiExampleBlock
 import com.oracole.readit.ui.component.AiPhoneticBlock
-import com.oracole.readit.ui.component.AiFormBlock
 import com.oracole.readit.ui.component.AiAnswerCard
 import androidx.compose.material.icons.outlined.ContentCopy
 import com.oracole.readit.util.Notify
@@ -62,10 +61,6 @@ fun VocabDetailScreen(
     /** 问 AI：传入问题，返回回答；null 表示失败 */
     /** 四项返回 String；自由输入返回 SearchAnswer */
     onAsk: suspend (question: String) -> Any? = { null },
-    /** 读已存的词形（JSON）。没有返回 null */
-    loadForms: suspend (word: String) -> String? = { null },
-    /** 请求词形并落库，返回解析结果 */
-    fetchForms: suspend (word: String) -> com.oracole.readit.data.ai.FormResult? = { null },
     /** 读这个词的问 AI 历史，最新的在前 */
     loadAsks: suspend (word: String)
         -> List<com.oracole.readit.data.VocabRepository.AskRecord> = { emptyList() },
@@ -73,11 +68,7 @@ fun VocabDetailScreen(
     addAsk: suspend (word: String, question: String, answer: String) -> Long =
         { _, _, _ -> 0L },
     /** 删一条 */
-    deleteAsk: suspend (id: Long) -> Unit = { },
-    /** 是否显示「词形」区块。关闭时不请求也不显示 */
-    showForms: Boolean = false,
-    /** 有没有配 AI 密钥。没配时词形请求必失败，提示要区分开 */
-    aiReady: Boolean = true
+    deleteAsk: suspend (id: Long) -> Unit = { }
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -85,31 +76,6 @@ fun VocabDetailScreen(
     var asking by remember { mutableStateOf(false) }
     var askInput by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-
-    // 词形：打开就自动读缓存，没有才请求。长期保存，清缓存不丢
-    var forms by remember { mutableStateOf<com.oracole.readit.data.ai.FormResult?>(null) }
-    var formsLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(item.displayWord, showForms) {
-        // 开关关掉就完全不请求，它和按原形收藏解决的是同一件事
-        // 都开着是重复，白花钱
-        if (!showForms) return@LaunchedEffect
-        val cached = loadForms(item.displayWord)
-        if (cached != null) {
-            forms = com.oracole.readit.data.ai.parseForms(cached)
-        } else {
-            formsLoading = true
-            forms = fetchForms(item.displayWord)
-            formsLoading = false
-            // 失败要说一声：否则开关打开后区块不出现，看起来像开关没生效
-            // 两种原因分开说，没配密钥时稍后重试永远重试不成功
-            if (forms == null) {
-                Notify.show(
-                    if (!aiReady) "词形需要 AI 密钥，先去设置里配上"
-                    else "词形获取失败，可稍后重试"
-                )
-            }
-        }
-    }
 
     // 问答历史：最新的在最前，默认全部折叠
     var asks by remember { mutableStateOf<List<com.oracole.readit.data.VocabRepository.AskRecord>>(emptyList()) }
@@ -262,61 +228,6 @@ fun VocabDetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-
-            // ---- 词形 ----
-            // 和问 AI独立的区块：词形是确定性查询，查一次就存住
-            // 不像问答会累积历史，所以不放 chip 里也不需要交互
-            val formRows = forms?.forms?.filter {
-                !it.base.trim().equals(item.displayWord.trim(), ignoreCase = true)
-            }.orEmpty()
-            if (showForms && (formsLoading || formRows.isNotEmpty())) {
-                Spacer(Modifier.height(24.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "词形",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (formsLoading) {
-                        Spacer(Modifier.width(10.dp))
-                        CircularProgressIndicator(
-                            Modifier.size(12.dp), strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    // 整块复制：词性 + 原形，一行一个
-                    forms?.takeIf { formRows.isNotEmpty() }?.let { f ->
-                        IconButton(
-                            onClick = {
-                                // 带词性：同一个词有多个词性时，只给原形分不清哪个是哪个
-                                val txt = f.forms
-                                    .filter {
-                                        !it.base.trim()
-                                            .equals(item.displayWord.trim(), ignoreCase = true)
-                                    }
-                                    .joinToString("\n") { x ->
-                                        if (x.pos.isBlank()) x.base
-                                        else "${x.pos}  ${x.base}"
-                                    }
-                                clipboard.setText(AnnotatedString(txt))
-                                Notify.show("已复制")
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.ContentCopy, "复制词形",
-                                modifier = Modifier.size(15.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                forms?.let { AiFormBlock(it, self = item.displayWord) }
             }
 
             // ---- 问 AI ----
@@ -642,8 +553,11 @@ private fun askToPlain(r: Any?): String? = when (r) {
     is com.oracole.readit.data.ai.ExampleResult ->
         r.items.joinToString("\n\n") { "${it.en}\n${it.zh}" }.takeIf { it.isNotBlank() }
     is com.oracole.readit.data.ai.PhoneticResult -> buildString {
-        if (r.uk.isNotBlank()) append("英 /").append(r.uk).append("/\n")
-        if (r.us.isNotBlank() && r.us != r.uk) append("美 /").append(r.us).append("/")
+        // 英美两行固定都写，一边为空用另一边补
+        val uk = r.uk.ifBlank { r.us }
+        val us = r.us.ifBlank { r.uk }
+        if (uk.isNotBlank()) append("英 /").append(uk).append("/\n")
+        if (us.isNotBlank()) append("美 /").append(us).append("/")
     }.trim().takeIf { it.isNotBlank() }
     is com.oracole.readit.data.ai.AskResult ->
         r.answer.takeIf { it.isNotBlank() }

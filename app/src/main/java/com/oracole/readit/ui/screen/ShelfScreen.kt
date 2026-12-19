@@ -65,6 +65,7 @@ import com.oracole.readit.data.Article
 import com.oracole.readit.util.formatRelative
 import com.oracole.readit.util.formatWords
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -373,6 +374,7 @@ private suspend fun awaitPromotionSource(state: LazyListState, promotedId: Long)
  * 书架列表。从阅读页返回时先按旧顺序排回被点文章，再播放上移动画：
  * - 飞行卡片复制到列表之后绘制并裁剪在文章区，因此能盖住其他卡片、滑进顶部控制区下方；
  * - 手指滑动时叠加 [ShelfScrollTracker] 算出的滚动位移，卡片跟着列表走；
+ * - 飞出屏幕途中若用户上滑把第 0 位（被点项的新位置）滑进视野，改把终点落到该位置并跟随之后的滚动；
  * - 被点项不是首个可见项时，新顺序中位于它下方的卡片用 listShift 统一上移，屏幕外新进入的也跟随。
  */
 @Composable
@@ -391,6 +393,9 @@ private fun ShelfArticleList(
     var movingHeight by remember { mutableIntStateOf(0) }
     var followFullScroll by remember { mutableStateOf(false) }
     var shiftBelow by remember { mutableStateOf(false) }
+    // 飞出屏幕途中改为落位到第 0 位时置 true，并记录当时的滚动位移作为跟随基准。
+    var landed by remember { mutableStateOf(false) }
+    var landDelta by remember { mutableIntStateOf(0) }
     val moving = promoted != null && movingHeight > 0
     val rows = remember(list, promoted, oldIndex, moving) {
         if (promoted != null && !moving) restoreOldOrder(list, oldIndex) else list
@@ -414,6 +419,8 @@ private fun ShelfArticleList(
         tracker.reset()
         followFullScroll = landingVisible
         shiftBelow = shiftItems
+        landed = false
+        landDelta = 0
         try {
             movingHeight = start.size
             // 中途浏览时保持原首项的位置。只有首项自己飞走或需要露出新第一行时按行号定位。
@@ -422,8 +429,23 @@ private fun ShelfArticleList(
             }
             coroutineScope {
                 // 与词汇页标熟和其他卡片让位时的 animateItem() 默认位移动画一致。
-                launch {
+                val fly = launch {
                     position.animateTo(IntOffset(0, end), itemMoveSpring())
+                }
+                if (!landingVisible) {
+                    // 原终点是“飞出当前屏幕”。用户上滑会把屏幕上方的新位置（第 0 位）带进视野，
+                    // 这时把终点改为该位置并按当前弹簧速度接上；之后卡片跟随相对此刻的滚动。
+                    val watch = launch {
+                        val slotOffset = snapshotFlow {
+                            state.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == promoted.id && it.index == 0 }?.offset
+                        }.filterNotNull().first()
+                        landed = true
+                        landDelta = tracker.delta
+                        position.animateTo(IntOffset(0, slotOffset), itemMoveSpring())
+                    }
+                    fly.join()
+                    if (!landed) watch.cancel()
                 }
                 if (shiftItems) {
                     // 被点项从原槽位移走，下方卡片整行上移；屏幕外新进入的项也读取这条位移。
@@ -433,6 +455,7 @@ private fun ShelfArticleList(
                 }
             }
         } finally {
+            landed = false
             shiftBelow = false
             movingHeight = 0
             onConsumed()
@@ -466,9 +489,12 @@ private fun ShelfArticleList(
                 Box(
                     Modifier.offset {
                         val scrollDelta = tracker.update(state.layoutInfo)
-                        val dy = if (followFullScroll) scrollDelta else minOf(scrollDelta, 0)
-                        val y = position.value.y + dy
-                        IntOffset(0, y)
+                        val dy = when {
+                            followFullScroll -> scrollDelta
+                            landed -> scrollDelta - landDelta
+                            else -> minOf(scrollDelta, 0)
+                        }
+                        IntOffset(0, position.value.y + dy)
                     }
                 ) { card(promoted) }
             }

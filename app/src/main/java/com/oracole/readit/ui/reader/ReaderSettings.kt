@@ -113,35 +113,8 @@ class ReaderSettings(ctx: android.content.Context) {
         theme = loadTheme(dark)
     }
 
-    /**
-     * 收藏时按原形存
-     *
-     * 关：点 found 就存 found
-     * 开：用 AI 结合上下文判定的原形，建立美国的 found 存 found
-     * 找到钥匙的 found 存 find。词典的 lemma 表做不到这件事
-     * 它只知道形态，不知道这句里是哪个词
-     */
-    var collectByBase by mutableStateOf(sp.getBoolean("collect_by_base", true))
-        private set
-
-    fun updateCollectByBase(v: Boolean) {
-        collectByBase = v
-        sp.edit().putBoolean("collect_by_base", v).apply()
-    }
-
-    /**
-     * 详情页是否显示词形区块。默认关
-     *
-     * 关掉后连请求也不发。它和按原形收藏解决的是同一件事
-     * 同时开两个没意义
-     */
-    var showWordForms by mutableStateOf(sp.getBoolean("show_word_forms", false))
-        private set
-
-    fun updateShowWordForms(v: Boolean) {
-        showWordForms = v
-        sp.edit().putBoolean("show_word_forms", v).apply()
-    }
+    // 收藏按原形归一已固定，不再提供开关；旧 SharedPreferences 键
+    // collect_by_base / show_word_forms 留在原处不清理，无副作用
 
     var markCollected by mutableStateOf(sp.getBoolean("mark_collected", false))
         private set

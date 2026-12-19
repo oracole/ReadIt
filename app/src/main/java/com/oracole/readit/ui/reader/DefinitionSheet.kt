@@ -7,6 +7,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -40,6 +41,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.oracole.readit.R
@@ -52,6 +54,13 @@ import com.oracole.readit.data.ai.ExampleResult
 import com.oracole.readit.data.ai.PhoneticResult
 import com.oracole.readit.data.ai.RootResult
 import com.oracole.readit.data.ai.SenseResult
+
+/**
+ * 对比保留：上一版高度动画曲线 tween(300ms, FastOutSlowInEasing)。
+ * 已恢复 1.12.0 原实现，这条暂时不引用
+ */
+@Suppress("unused")
+private val cardHeightSpec = tween<IntSize>(durationMillis = 300, easing = FastOutSlowInEasing)
 
 /** 卡片上四项可展开的内容 */
 enum class SenseTab(val label: String) {
@@ -193,6 +202,11 @@ fun DefinitionSheet(
                 Modifier
                     .fillMaxWidth()
                     .scale(0.96f + 0.04f * appear)
+                    // 对比用，上一版实现（已恢复为下面 1.12.0 原版，保留备查）：
+                    // 去掉这里的 animateContentSize，改为：
+                    // - chip 面板 expandVertically/shrinkVertically(cardHeightSpec) + fadeIn(tween(180))/fadeOut(tween(140))
+                    // - TabContent 外包 Box(...).animateContentSize(cardHeightSpec)
+                    // - toast 用 fadeIn(tween(180)) + expandVertically(cardHeightSpec) / fadeOut(tween(140)) + shrinkVertically(cardHeightSpec)
                     .animateContentSize(
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -523,11 +537,15 @@ private fun TabContent(tab: SenseTab, state: TabState, t: ReaderTheme) {
 
 @Composable
 private fun PhoneticBody(r: PhoneticResult, t: ReaderTheme) {
+    // 英美两行固定都显示：同音时模型会填相同内容，以前按 us != uk 隐藏美式，
+    // 看起来像少了数据。一边为空时用另一边补，避免出现空的 //
+    val uk = r.uk.ifBlank { r.us }
+    val us = r.us.ifBlank { r.uk }
     Column {
-        if (r.uk.isNotBlank()) LabeledLine("英", "/${r.uk}/", t)
-        if (r.us.isNotBlank() && r.us != r.uk) {
+        if (uk.isNotBlank()) LabeledLine("英", "/$uk/", t)
+        if (us.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
-            LabeledLine("美", "/${r.us}/", t)
+            LabeledLine("美", "/$us/", t)
         }
         if (r.low) {
             Spacer(Modifier.height(6.dp))
@@ -572,7 +590,7 @@ private fun RootBody(r: RootResult, t: ReaderTheme) {
     }
     if (r.memo.isNotBlank()) {
         Spacer(Modifier.height(8.dp))
-        LabeledLine("记", r.memo, t)
+        LabeledLine("记忆", r.memo, t)
     }
     if (r.origin.isNotBlank()) {
         Spacer(Modifier.height(6.dp))

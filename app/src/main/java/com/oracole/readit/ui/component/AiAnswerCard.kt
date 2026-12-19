@@ -183,68 +183,6 @@ fun AiRootBlock(r: com.oracole.readit.data.ai.RootResult) {
     }
 }
 
-/**
- * 词形：一种词性一行，左边词性、中间原形、右边说明
- *
- * 不含释义，这个区块只回答它是什么词性、原形是哪个
- */
-@Composable
-fun AiFormBlock(
-    r: com.oracole.readit.data.ai.FormResult,
-    /** 词条本身的拼写。base 与它相同的条目属「原形自己」，不显示 */
-    self: String = ""
-) {
-    // 只列变形。原形本身就是这个词的条目直接跳过，
-    // 详情页顶部已写着这个词，释义区已给了它的释义，再列一遍是重复
-    val rows = remember(r, self) {
-        r.forms.filter { f ->
-            self.isBlank() || !f.base.trim().equals(self.trim(), ignoreCase = true)
-        }
-    }
-    if (rows.isEmpty()) return
-
-    Column(Modifier.fillMaxWidth()) {
-        rows.forEachIndexed { i, f ->
-            if (i > 0) Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (f.pos.isNotBlank()) {
-                    Text(
-                        f.pos,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.width(48.dp)
-                    )
-                } else {
-                    Spacer(Modifier.width(48.dp))
-                }
-                Text(
-                    f.base,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Serif
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-                if (f.note.isNotBlank()) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        f.note,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-        if (r.low) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "自动判断，仅供参考",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-            )
-        }
-    }
-}
-
 @Composable
 fun AiColloBlock(r: com.oracole.readit.data.ai.CollocationResult) {
     Column(Modifier.fillMaxWidth()) {
@@ -306,22 +244,25 @@ fun AiExampleBlock(r: com.oracole.readit.data.ai.ExampleResult) {
 
 @Composable
 fun AiPhoneticBlock(r: com.oracole.readit.data.ai.PhoneticResult) {
+    // 英美两行固定都显示，同音时内容相同；一边为空用另一边补
+    val uk = r.uk.ifBlank { r.us }
+    val us = r.us.ifBlank { r.uk }
     Column(Modifier.fillMaxWidth()) {
-        if (r.uk.isNotBlank()) {
+        if (uk.isNotBlank()) {
             Row {
                 Text("英", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.width(28.dp))
-                Text("/${r.uk}/", style = MaterialTheme.typography.bodyMedium)
+                Text("/$uk/", style = MaterialTheme.typography.bodyMedium)
             }
         }
-        if (r.us.isNotBlank() && r.us != r.uk) {
+        if (us.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Row {
                 Text("美", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.width(28.dp))
-                Text("/${r.us}/", style = MaterialTheme.typography.bodyMedium)
+                Text("/$us/", style = MaterialTheme.typography.bodyMedium)
             }
         }
         if (r.low) {

@@ -115,29 +115,6 @@ base 的大小写
   "confidence": "high 或 low"
 }"""
 
-    /**
-     * 词形：这个词有哪几种词性、各自的原形是什么
-     *
-     * 不含释义，释义由词典和语境义负责，这里只解决
-     * -ed 结尾的词同时是形容词和动词过去式这类困惑
-     */
-    const val FORM_SYSTEM = RULES + """
-
-任务：列出这个词的各个词性，以及每种词性对应的原形。
-
-只看形态，不要给释义，不要解释用法。
-同一个词性只出现一次。按 adj. / adv. / n. / v. / 其他 的顺序排列。
-
-字段长度：原形 ≤ 20 字符，说明 ≤ 12 字。
-输出 json（严格遵守）：
-{
-  "forms": [
-    {"pos": "adj.", "base": "tired", "note": ""},
-    {"pos": "v.", "base": "tire", "note": "过去式 / 过去分词"}
-  ],
-  "confidence": "high 或 low"
-}"""
-
     const val COLLOCATION_SYSTEM = RULES + """
 
 任务：给出这个词最常用的搭配或固定表达，只收真正高频的。
@@ -601,26 +578,6 @@ data class RootPart(val part: String, val meaning: String)
 data class RootResult(
     val parts: List<RootPart>, val origin: String, val memo: String, val confidence: String
 ) { val low: Boolean get() = confidence.equals("low", ignoreCase = true) }
-
-/** 一种词性 + 它的原形 */
-data class FormItem(val pos: String, val base: String, val note: String)
-data class FormResult(
-    val forms: List<FormItem>, val confidence: String
-) { val low: Boolean get() = confidence.equals("low", ignoreCase = true) }
-
-fun parseForms(raw: String): FormResult? = runCatching {
-    val o = jsonObject(raw)
-    FormResult(
-        forms = arr(o, "forms").map {
-            FormItem(
-                pos = sanitizePos(it.optString("pos", "")),
-                base = unescapeNewlines(it.optString("base", "").trim()),
-                note = unescapeNewlines(it.optString("note", "").trim())
-            )
-        }.filter { it.base.isNotBlank() },
-        confidence = o.optString("confidence", "high")
-    )
-}.getOrNull()
 
 data class PhraseItem(val phrase: String, val meaning: String)
 data class CollocationResult(
