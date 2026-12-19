@@ -75,11 +75,14 @@ import com.oracole.readit.data.ai.splitParagraphs
 import com.oracole.readit.ui.screen.GenerateArticleScreen
 import com.oracole.readit.ui.screen.TranslateArticleScreen
 import com.oracole.readit.ui.screen.ShelfScreen
+import com.oracole.readit.ui.screen.orderShelfArticles
 import com.oracole.readit.ui.screen.UsageScreen
 import com.oracole.readit.ui.screen.VocabImportScreen
 import com.oracole.readit.ui.screen.VocabDetailScreen
 import com.oracole.readit.ui.screen.VocabSelectionBar
 import com.oracole.readit.ui.screen.VocabScreen
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private data class Tab(val label: String, val filled: ImageVector, val outlined: ImageVector)
@@ -234,6 +237,8 @@ fun ReadItApp(
     var dictState by remember { mutableStateOf<DictState>(DictState.NotImported) }
 
     var index by rememberSaveable { mutableIntStateOf(0) }
+    // 书架“最近阅读”的固定顺序：在书架和阅读页期间保持不变，离开书架且不在阅读页时跟随最新阅读顺序
+    var shelfOrder by rememberSaveable { mutableStateOf<List<Long>>(emptyList()) }
     // 记住上一次的tab，用于决定滑动方向，是向右切还是向左切
     var lastIndex by remember { mutableIntStateOf(index) }
     // ---- 导航 ----
@@ -272,6 +277,23 @@ fun ReadItApp(
             "generate" -> Route.Generate(generateWords)
             "translate/{id}" -> Route.Translate(id)
             else -> Route.Main
+        }
+    }
+
+    // 书架固定顺序的初始值：首次加载或首次导入后拿到第一份文章列表
+    LaunchedEffect(Unit) {
+        if (shelfOrder.isEmpty()) {
+            val initial = snapshotFlow { articlesState.value }.first { it.isNotEmpty() }
+            if (shelfOrder.isEmpty()) shelfOrder = initial.map { it.id }
+        }
+    }
+    // 书架和阅读页期间保持顺序不动；切到词汇页、设置页等其他页面时按最新阅读顺序更新
+    val shelfVisible = route == Route.Main && index == 0
+    val inReader = route is Route.Reader
+    LaunchedEffect(shelfVisible, inReader) {
+        if (shelfVisible || inReader) return@LaunchedEffect
+        snapshotFlow { articlesState.value.map { it.id } }.collect { ids ->
+            shelfOrder = ids
         }
     }
 
@@ -1061,27 +1083,34 @@ fun ReadItApp(
                             },
                             label = "tab"
                         ) { tab -> when (tab) {
-                            0 -> ShelfScreen(
-                                articles = articles,
-                                selecting = shelfSelecting,
-                                onSelectingChange = {
-                                    shelfSelecting = it
-                                    if (!it) shelfSelected.clear()
-                                },
-                                selected = shelfSelected,
-                                learningCount = vocabItems.count { !it.isKnown },
-                                knownCount = vocabItems.count { it.isKnown },
-                                onImportClick = { showImportSheet = true },
-                                onPaste = { go(Route.Paste) },
-                                onOpen = { go(Route.Reader(it.id)) },
-                                onToggleFavorite = { scope.launch { repo.toggleFavorite(it.id) } },
-                                onRename = { a, t -> scope.launch { repo.rename(a.id, t) } },
-                                onDelete = { a -> scope.launch { repo.delete(a.id) } },
-                                onFavoriteBatch = { ids, fav ->
-                                    scope.launch { repo.setFavoriteBatch(ids, fav) }
-                                },
-                                onDeleteBatch = { ids -> scope.launch { repo.deleteBatch(ids) } }
-                            )
+                            0 -> {
+                                // 进入书架时锁定当时的顺序，切走时滑出的书架不会跟着刷新
+                                val frozenOrder = remember { shelfOrder }
+                                val shelfArticles = remember(articles, frozenOrder) {
+                                    orderShelfArticles(articles, frozenOrder)
+                                }
+                                ShelfScreen(
+                                    articles = shelfArticles,
+                                    selecting = shelfSelecting,
+                                    onSelectingChange = {
+                                        shelfSelecting = it
+                                        if (!it) shelfSelected.clear()
+                                    },
+                                    selected = shelfSelected,
+                                    learningCount = vocabItems.count { !it.isKnown },
+                                    knownCount = vocabItems.count { it.isKnown },
+                                    onImportClick = { showImportSheet = true },
+                                    onPaste = { go(Route.Paste) },
+                                    onOpen = { go(Route.Reader(it.id)) },
+                                    onToggleFavorite = { scope.launch { repo.toggleFavorite(it.id) } },
+                                    onRename = { a, t -> scope.launch { repo.rename(a.id, t) } },
+                                    onDelete = { a -> scope.launch { repo.delete(a.id) } },
+                                    onFavoriteBatch = { ids, fav ->
+                                        scope.launch { repo.setFavoriteBatch(ids, fav) }
+                                    },
+                                    onDeleteBatch = { ids -> scope.launch { repo.deleteBatch(ids) } }
+                                )
+                            }
 
                             1 -> VocabScreen(
                                 items = vocabItems,
