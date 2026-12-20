@@ -8,9 +8,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.remember
+import com.oracole.readit.data.FontRepository
 import com.oracole.readit.ui.ReadItApp
 import com.oracole.readit.ui.theme.AppearanceSettings
 import com.oracole.readit.ui.theme.ReadItTheme
+import com.oracole.readit.ui.theme.UiFont
 import com.oracole.readit.util.AiLog
 import com.oracole.readit.util.Tts
 
@@ -32,7 +34,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             // 同一份 AppearanceSettings 既给主题用、也给设置页用
             // 各建一份的话，设置页改了 mode，主题那边不会重组
-            val appearance = remember { AppearanceSettings(this) }
+            val appearance = remember {
+                val a = AppearanceSettings(this)
+                // 启动时先灌入已导入字体清单，否则保存的自定义字体 key 解析不到，
+                // 会退回跟随系统/宋体，字体页的「界面/阅读」标签也移不过去
+                a.refreshFonts(
+                    FontRepository(this).list().map {
+                        UiFont.Custom(it.fileName, it.displayName)
+                    }
+                )
+                a
+            }
             val dark = appearance.darkNow(isSystemInDarkTheme())
             ReadItTheme(darkTheme = dark, seed = appearance.seed, font = appearance.uiFont) {
                 ReadItApp(appearance = appearance)

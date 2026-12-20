@@ -110,6 +110,63 @@ class ArticleStorageTest {
     }
 
     @Test
+    fun saveProgressKeepsOffsetAndPercentSeparate() = runBlocking {
+        val r = repo()
+        val a = r.add("标题", "正文".repeat(1000), null) // 2000 字
+        r.saveProgress(a.id, 50, 1000)
+        val saved = r.articles.value.first()
+        assertEquals(50, saved.progressOffset)
+        assertEquals(1000, saved.progressPermille)
+        assertEquals(1f, saved.progress, 0.0001f)
+        assertEquals(100, saved.progressPercent)
+        assertTrue(saved.isFinished)
+
+        val r2 = repo()
+        r2.load()
+        val back = r2.articles.value.single()
+        assertEquals(50, back.progressOffset)
+        assertEquals(1000, back.progressPermille)
+    }
+
+    @Test
+    fun finishedLocksOnlyAtHundredPercentAndNeverClears() = runBlocking {
+        val r = repo()
+        val a = r.add("标题", "正文".repeat(1000), null)
+
+        r.saveProgress(a.id, 1000, 950)
+        var saved = r.articles.value.first()
+        assertEquals(950, saved.progressPermille)
+        assertFalse("95% 不算读完", saved.isFinished)
+
+        r.saveProgress(a.id, 0, 1000)
+        saved = r.articles.value.first()
+        assertTrue("真正到 100% 才算读完", saved.isFinished)
+        assertNotNull(saved.finishedAt)
+
+        r.saveProgress(a.id, 0, 0)
+        saved = r.articles.value.first()
+        assertEquals(0, saved.progressPercent)
+        assertTrue("读完后退回开头仍保持已读完", saved.isFinished)
+    }
+
+    @Test
+    fun missingProgressPermilleFallsBackToOffset() = runBlocking {
+        val r = repo()
+        r.add("标题", "正文".repeat(500), null) // 1000 字
+        val arr = JSONArray(meta().readText())
+        arr.getJSONObject(0).put("progressOffset", 250)
+        arr.getJSONObject(0).remove("progressPermille")
+        meta().writeText(arr.toString())
+
+        val r2 = repo()
+        r2.load()
+        val back = r2.articles.value.single()
+        assertEquals(-1, back.progressPermille)
+        assertEquals(0.25f, back.progress, 0.0001f)
+        assertEquals(25, back.progressPercent)
+    }
+
+    @Test
     fun renameDoesNotTouchContentFile() = runBlocking {
         val r = repo()
         val a = r.add("旧标题", "正文", null)

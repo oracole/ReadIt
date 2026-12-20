@@ -87,7 +87,7 @@ fun ShelfScreen(
 
     androidx.activity.compose.BackHandler(enabled = selecting) { exitSelect() }
 
-    val finishedCount = articles.count { it.isFinished || it.progressPercent >= 95 }
+    val finishedCount = articles.count { it.isFinished || it.progressPercent >= 100 }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -415,8 +415,8 @@ private fun ArticleCard(
                 .padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 左竖进度条：未读空槽、在读按比例从底填充、读完满槽
-            val fraction = if (a.isFinished || a.progressPercent >= 95) 1f else a.progress
+            // 左竖进度条：始终显示当前真实进度，读完后退回开头也会缩回
+            val fraction = a.progress
             Box(
                 Modifier
                     .width(3.dp)
@@ -453,7 +453,7 @@ private fun ArticleCard(
                     buildString {
                         append(formatWords(a.wordCount))
                         when {
-                            a.isFinished || a.progressPercent >= 95 -> append(" · 已读完")
+                            a.isFinished || a.progressPercent >= 100 -> append(" · 已读完")
                             a.progressPercent > 0 -> append(" · 已读 ${a.progressPercent}%")
                             else -> append(" · 未读")
                         }

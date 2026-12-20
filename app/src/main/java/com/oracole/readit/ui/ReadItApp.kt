@@ -205,6 +205,11 @@ fun ReadItApp(
             // 查不到就保留原来的，总比空着强
         }
 
+        // 词典里查得到时，收藏写法跟随词典原始大小写（同时有大写就优先大写）；
+        // 查不到则保持原来的 base / 原词写法
+        val target = base ?: word
+        val collectedDisplay = dictRepo.preferredWord(target) ?: target
+
         vocabRepo.collect(
             word = word,
             phonetic = ph,
@@ -213,7 +218,8 @@ fun ReadItApp(
             articleId = articleId,
             articleTitle = articleTitle,
             wordForm = wordForm,
-            base = base
+            base = base,
+            displayWord = collectedDisplay
         )
     }
 
@@ -776,8 +782,11 @@ fun ReadItApp(
                 // 正文字体，包在remember里，不然每帧都会去查一次缓存
                 val rf = appearance.readingFont
                 val readingFamily = remember(rf) {
-                    if (rf is com.oracole.readit.ui.theme.UiFont.System) null
-                    else com.oracole.readit.ui.theme.UiFonts.familyOf(ctx, rf)
+                    if (rf is com.oracole.readit.ui.theme.UiFont.System)
+                        androidx.compose.ui.text.font.FontFamily.Default
+                    else
+                        com.oracole.readit.ui.theme.UiFonts.familyOf(ctx, rf)
+                            ?: androidx.compose.ui.text.font.FontFamily.Default
                 }
                 val live = articles.firstOrNull { it.id == r.articleId }
                 if (live == null) {
@@ -815,7 +824,9 @@ fun ReadItApp(
                                     ?.let { vocabRepo.remove(it.id) }
                             }
                         },
-                        onSaveProgress = { off -> scope.launch { repo.saveProgress(live.id, off) } },
+                        onSaveProgress = { off, permille ->
+                            scope.launch { repo.saveProgress(live.id, off, permille) }
+                        },
                         anchorSentence = r.anchorSentence,
                         anchorWord = r.anchorWord,
                         onToggleTargets = { on ->
@@ -1158,6 +1169,11 @@ fun ReadItApp(
                                                 null, null, word,
                                                 base = null
                                             )
+    // 本地词典没有这个词时，把 AI 词典式释义补进补充释义表，
+    // 之后在「词典」里搜同一个词也能查到
+                                            if (dictTr == null) {
+                                                vocabRepo.saveGloss(word, finalTr)
+                                            }
                                             Notify.show("已收藏 $word")
                                         } else {
     // 必须按形态找，收藏means时记录是mean，

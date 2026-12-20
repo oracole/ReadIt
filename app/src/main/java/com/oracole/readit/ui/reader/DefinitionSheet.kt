@@ -7,7 +7,13 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.AnimationVector
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.TwoWayConverter
+import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,7 +27,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -40,6 +53,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -61,6 +75,64 @@ import com.oracole.readit.data.ai.SenseResult
  */
 @Suppress("unused")
 private val cardHeightSpec = tween<IntSize>(durationMillis = 300, easing = FastOutSlowInEasing)
+
+/**
+ * 卡片外层高度曲线的单向修正（内层 chip 的 expand/shrink 保持 1.12.0 原样）：
+ * - 变高：仍用原版 spring(NoBouncy, MediumLow) 追内层，保留打开时上沿升起、
+ *   下方内容同时被推开的灵动感
+ * - 变矮：snap 直接跟随内层 shrinkVertically 当前高度，不再用第二个弹簧拖在后面，
+ *   消除“内容已经收起来了、框的高度没变，过一会儿才慢慢缩下去”
+ */
+private val cardGrowSpec: FiniteAnimationSpec<IntSize> =
+    object : FiniteAnimationSpec<IntSize> {
+        override fun <V : AnimationVector> vectorize(
+            converter: TwoWayConverter<IntSize, V>
+        ): VectorizedFiniteAnimationSpec<V> {
+            val grow: VectorizedFiniteAnimationSpec<V> = spring<IntSize>(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+                visibilityThreshold = IntSize.VisibilityThreshold
+            ).vectorize(converter)
+            val instant: VectorizedFiniteAnimationSpec<V> = snap<IntSize>().vectorize(converter)
+            return object : VectorizedFiniteAnimationSpec<V> {
+                private fun pick(from: V, to: V): VectorizedFiniteAnimationSpec<V> {
+                    val startH = converter.convertFromVector(from).height
+                    val endH = converter.convertFromVector(to).height
+                    return if (endH < startH) instant else grow
+                }
+
+                override fun getValueFromNanos(
+                    playTimeNanos: Long,
+                    initialValue: V,
+                    targetValue: V,
+                    initialVelocity: V
+                ): V = pick(initialValue, targetValue)
+                    .getValueFromNanos(playTimeNanos, initialValue, targetValue, initialVelocity)
+
+                override fun getVelocityFromNanos(
+                    playTimeNanos: Long,
+                    initialValue: V,
+                    targetValue: V,
+                    initialVelocity: V
+                ): V = pick(initialValue, targetValue)
+                    .getVelocityFromNanos(playTimeNanos, initialValue, targetValue, initialVelocity)
+
+                override fun getDurationNanos(
+                    initialValue: V,
+                    targetValue: V,
+                    initialVelocity: V
+                ): Long = pick(initialValue, targetValue)
+                    .getDurationNanos(initialValue, targetValue, initialVelocity)
+
+                override fun getEndVelocity(
+                    initialValue: V,
+                    targetValue: V,
+                    initialVelocity: V
+                ): V = pick(initialValue, targetValue)
+                    .getEndVelocity(initialValue, targetValue, initialVelocity)
+            }
+        }
+    }
 
 /** 卡片上四项可展开的内容 */
 enum class SenseTab(val label: String) {
@@ -173,8 +245,40 @@ fun DefinitionSheet(
             target != SheetValue.Hidden || atTop.value
         }
     )
+    // 内容可滚动且已滑到顶时，先吃掉一小段向下拖动（约 56dp），超过阈值才把剩余拖动交给弹窗下移，
+    // 避免长内容滑到顶后手指稍微下滑就把整张词卡拖下去。
+    val pullThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
+    val pullState = remember { SheetPullState() }
+    val pullConnection = remember(pullThresholdPx, scrollState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (scrollState.value > 0 || scrollState.maxValue == 0) {
+                    pullState.pulled = 0f
+                    return Offset.Zero
+                }
+                if (available.y <= 0f) return Offset.Zero
+                val remain = pullThresholdPx - pullState.pulled
+                if (remain <= 0f) return Offset.Zero
+                val take = minOf(available.y, remain)
+                pullState.pulled += take
+                return Offset(0f, take)
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val blocked = pullState.pulled < pullThresholdPx &&
+                    scrollState.value == 0 && scrollState.maxValue > 0
+                pullState.pulled = 0f
+                return if (blocked && available.y > 0f) available else Velocity.Zero
+            }
+        }
+    }
     // 高度封顶：超过就滚动，而不是把卡片撑到看不见底
-    val maxH = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -196,24 +300,16 @@ fun DefinitionSheet(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = maxH)
+                .nestedScroll(pullConnection)
                 .verticalScroll(scrollState)
         ) {
             Column(
                 Modifier
                     .fillMaxWidth()
                     .scale(0.96f + 0.04f * appear)
-                    // 对比用，上一版实现（已恢复为下面 1.12.0 原版，保留备查）：
-                    // 去掉这里的 animateContentSize，改为：
-                    // - chip 面板 expandVertically/shrinkVertically(cardHeightSpec) + fadeIn(tween(180))/fadeOut(tween(140))
-                    // - TabContent 外包 Box(...).animateContentSize(cardHeightSpec)
-                    // - toast 用 fadeIn(tween(180)) + expandVertically(cardHeightSpec) / fadeOut(tween(140)) + shrinkVertically(cardHeightSpec)
-                    .animateContentSize(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    )
-                    .padding(start = 24.dp, end = 24.dp, bottom = 32.dp)
+                    // 变高用原版弹簧，变矮直接跟随内层，见 cardGrowSpec
+                    .animateContentSize(animationSpec = cardGrowSpec)
+                    .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
             ) {
             // ---- 词头 ----
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -344,10 +440,10 @@ fun DefinitionSheet(
             HorizontalDivider(color = t.text.copy(alpha = 0.12f))
             Spacer(Modifier.height(14.dp))
 
-            // 用 FlowRow：宽度不够时换行，而不是把某个 chip 的文字压成两行
+            // 保持左对齐 + 固定小间距（统一用 dp），不铺满整行
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 SenseTab.entries.forEach { tab ->
                     TabChip(
@@ -456,6 +552,11 @@ fun WordLookup.withTab(tab: SenseTab, st: TabState): WordLookup = when (tab) {
     SenseTab.PHONETIC -> copy(phonetic = st)
 }
 
+/** 记录词卡顶部向下拉动的累计距离，用于下拉关闭阈值。 */
+private class SheetPullState {
+    var pulled = 0f
+}
+
 @Composable
 private fun TabChip(
     tab: SenseTab,
@@ -471,37 +572,42 @@ private fun TabChip(
         open -> "${tab.label} ▾"
         else -> tab.label
     }
+    val error = MaterialTheme.colorScheme.error
     val bg by animateColorAsState(
-        targetValue = if (open) t.text.copy(alpha = 0.14f) else androidx.compose.ui.graphics.Color.Transparent,
+        targetValue = when {
+            isError -> error.copy(alpha = 0.10f)
+            open -> t.text.copy(alpha = 0.13f)
+            else -> t.text.copy(alpha = 0.055f)
+        },
         animationSpec = tween(180), label = "chipBg"
     )
     val fg by animateColorAsState(
         targetValue = when {
-            isError -> MaterialTheme.colorScheme.error
+            isError -> error
             open -> t.text
             else -> t.secondary
         },
         animationSpec = tween(180), label = "chipFg"
     )
+    // 浅底方角小块：9dp 圆角、去掉描边；未展开为极浅底，展开加深，出错整体转成浅红底红字
     Surface(
         onClick = onClick,
-        shape = MaterialTheme.shapes.small,
-        color = bg,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (isError) MaterialTheme.colorScheme.error else t.text.copy(alpha = 0.28f)
-        )
+        shape = RoundedCornerShape(9.dp),
+        color = bg
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                letterSpacing = 0.sp
+            ),
+            fontWeight = if (open) FontWeight.SemiBold else FontWeight.Medium,
             color = fg,
             maxLines = 1,
             softWrap = false,
-            // 上下左右统一 8dp：原来 AssistChip 的左右内边距偏大，占掉了本就不够的宽度
-            // 左右 9dp：比 7dp 舒展一点，又不至于把音标挤到第二行
-            // 展开态 chip 尾部会多一个 ▾（约 8dp），留的余量够
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+            // 展开态尾部多一个 ▾、加载态多一个 ···；上下 6dp 总高 30dp，左右 9.5dp
+            modifier = Modifier.padding(horizontal = 9.5.dp, vertical = 6.dp)
         )
     }
 }

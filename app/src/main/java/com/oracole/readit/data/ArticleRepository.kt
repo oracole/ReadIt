@@ -202,18 +202,27 @@ class ArticleRepository(
 
     // ---- 以下五个只改元数据，不碰正文 ----
 
-    /** 保存阅读位置。offset 为字符偏移，progress>=0.95 视为读完 */
-    suspend fun saveProgress(id: Long, offset: Int) = withContext(Dispatchers.IO) {
+    /**
+     * 保存阅读状态。
+     * offset 为屏幕顶部的字符偏移，用于恢复位置；
+     * progressPermille 为阅读百分比千分比 0..1000，-1 表示旧调用方没传，按 offset/charCount 兼容。
+     */
+    suspend fun saveProgress(id: Long, offset: Int, progressPermille: Int = -1) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val list = _articles.value.map { a ->
             if (a.id != id) a
             else {
-                val p = if (a.charCount <= 0) 0f else offset.toFloat() / a.charCount
+                val permille = if (progressPermille >= 0) progressPermille.coerceIn(0, 1000)
+                else if (a.charCount <= 0) 0
+                else (offset.toFloat() / a.charCount * 1000f).toInt().coerceIn(0, 1000)
+                // 滑到底（100%）才算读完；读完后标记永久保留，退回开头也不清除
+                val finished = a.isFinished || permille >= 1000
                 a.copy(
                     progressOffset = offset.coerceIn(0, a.charCount),
+                    progressPermille = permille,
                     lastReadAt = now,
-                    isFinished = a.isFinished || p >= 0.95f,
-                    finishedAt = if (a.isFinished || p >= 0.95f) (a.finishedAt ?: now) else a.finishedAt
+                    isFinished = finished,
+                    finishedAt = if (finished) (a.finishedAt ?: now) else a.finishedAt
                 )
             }
         }
@@ -448,7 +457,8 @@ class ArticleRepository(
     private fun Article.toMetaJson() = JSONObject().apply {
         put("id", id); put("title", title)
         put("charCount", charCount); put("wordCount", wordCount)
-        put("progressOffset", progressOffset); put("isFavorite", isFavorite)
+        put("progressOffset", progressOffset); put("progressPermille", progressPermille)
+        put("isFavorite", isFavorite)
         put("isFinished", isFinished); put("sourceName", sourceName ?: JSONObject.NULL)
         put("createdAt", createdAt); put("lastReadAt", lastReadAt ?: JSONObject.NULL)
         put("finishedAt", finishedAt ?: JSONObject.NULL)
@@ -463,6 +473,7 @@ class ArticleRepository(
         charCount = optInt("charCount"),
         wordCount = optInt("wordCount"),
         progressOffset = optInt("progressOffset"),
+        progressPermille = optInt("progressPermille", -1),
         isFavorite = optBoolean("isFavorite"),
         isFinished = optBoolean("isFinished"),
         sourceName = if (isNull("sourceName")) null else getString("sourceName"),

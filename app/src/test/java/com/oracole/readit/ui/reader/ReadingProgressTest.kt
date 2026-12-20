@@ -61,4 +61,42 @@ class ReadingProgressTest {
         assertEquals(0, offsetAt(intArrayOf(), total, 0, 0.5f))
         assertEquals(0, offsetAt(offsets, 0, 0, 0.5f))
     }
+
+    @Test
+    fun visibleCharsExcludesGapsAndFooter() {
+        // 每段末尾 4px 段间距，尾项是「— 完 —」，都不该算成正文
+        val items = listOf(
+            VisibleTextItem(0, 0, 14),
+            VisibleTextItem(1, 14, 24),
+            VisibleTextItem(2, 38, 14),
+            VisibleTextItem(3, 56, 30)
+        )
+        assertEquals(20f, visibleTextChars(offsets, total, 4f, 0, 24, items), 0.001f)
+        assertEquals(10f, visibleTextChars(offsets, total, 4f, 0, 14, items), 0.001f)
+        assertEquals(10f, visibleTextChars(offsets, total, 4f, 38, 60, items), 0.001f)
+        assertEquals(40f, visibleTextChars(offsets, total, 4f, 0, 100, items), 0.001f)
+    }
+
+    @Test
+    fun progressIndependentOfArticleLength() {
+        // 同样扣掉一屏 200 字，短篇和长篇在相同相对位置得到相同百分比
+        assertEquals(0, readProgressPermille(0, 200f, 1000))
+        assertEquals(500, readProgressPermille(400, 200f, 1000))
+        assertEquals(1000, readProgressPermille(800, 200f, 1000))
+        assertEquals(0, readProgressPermille(0, 200f, 10000))
+        assertEquals(500, readProgressPermille(4900, 200f, 10000))
+        assertEquals(1000, readProgressPermille(9800, 200f, 10000))
+    }
+
+    @Test
+    fun progressReachesFullAtEndWithoutJump() {
+        assertEquals(999, readProgressPermille(9799, 200f, 10000))
+        assertEquals(1000, readProgressPermille(9800, 200f, 10000))
+        // 尾部留白进入视口后可见正文变少，仍保持 100%
+        assertEquals(1000, readProgressPermille(950, 50f, 1000))
+        assertEquals(1000, readProgressPermille(980, 20f, 1000))
+        // 整篇一屏装得下
+        assertEquals(1000, readProgressPermille(0, 1000f, 1000))
+        assertEquals(0, readProgressPermille(0, 0f, 0))
+    }
 }

@@ -97,7 +97,8 @@ fun ReaderScreen(
     onCollect: (word: String, phonetic: String?, translation: String, sentence: String, form: String?, base: String?) -> Unit,
     /** 第二个参数是该词在当前语境下的原形，可为空 */
     onUncollect: (word: String, base: String?) -> Unit,
-    onSaveProgress: (Int) -> Unit,
+    /** 第一个参数是屏幕顶部字符偏移，第二个是阅读百分比千分比 0..1000 */
+    onSaveProgress: (Int, Int) -> Unit,
     usageRepo: com.oracole.readit.data.ai.AiUsageRepository? = null,
     cacheRepo: com.oracole.readit.data.ai.AiCacheRepository? = null,
     /** 从词汇详情跳来时：要定位的句子与词 */
@@ -243,24 +244,36 @@ fun ReaderScreen(
         return offsetAt(offsets, total, idx, frac)
     }
 
-    // 真正要写回文章的偏移
-    // 滑到底或整篇一屏装得下就直接记全文末尾，
-    // 否则只记首段起点的话，库里永远是97%，下次打开又跳回97%
-    fun progressOffsetToSave(): Int {
-        if (total <= 0) return 0
-        if (!listState.canScrollForward) return total
-        return readOffsetNow()
+    // 当前视口里能看到多少正文字符（不算段间距、尾项「— 完 —」和底部留白）
+    fun visibleCharsNow(): Float {
+        val info = listState.layoutInfo
+        val vpStart = info.viewportStartOffset
+        val vpEnd = info.viewportEndOffset
+        if (vpEnd <= vpStart) return 0f
+        val items = info.visibleItemsInfo.map {
+            VisibleTextItem(it.index, it.offset, it.size)
+        }
+        return visibleTextChars(offsets, total, gapPx, vpStart, vpEnd, items)
+    }
+
+    // 同一时刻取屏幕顶部字符偏移和阅读百分比千分比，顶栏与保存共用
+    fun readingStateNow(): Pair<Int, Int> {
+        val top = readOffsetNow()
+        return top to readProgressPermille(top, visibleCharsNow(), total)
     }
 
     // 恢复上次位置：段落序号 + 段内比例
     // 只滚到段首会把段内精确位置丢掉，退出又把段首写回去，进度只减不增
     var restored by remember(article.id) { mutableStateOf(false) }
+    var ready by remember(article.id) { mutableStateOf(false) }
     LaunchedEffect(offsets, article.id) {
         if (restored || offsets.isEmpty()) return@LaunchedEffect
         restored = true
         if (article.progressOffset > 0) {
             scrollToAnchor(listState, offsets, total, article.progressOffset, gapPx)
         }
+        withFrameNanos { }
+        ready = true
     }
 
     // ---- 从词汇详情跳进来时的定位 ----
@@ -300,12 +313,13 @@ fun ReaderScreen(
     }
 
     // ---- 进度 ----
-    // 顶栏显示和保存用同一口径：保存值 / 全文长度
-    // 原来顶栏分母扣掉一屏，总比书架高几个点，退出看起来就像掉了进度
-    var savedPct by remember { mutableStateOf(article.progress) }
-    var scrollable by remember { mutableStateOf(false) }
+    // 顶栏显示、定时保存、退出保存都用 readingStateNow() 同一份结果
+    // progressOffset 只负责恢复位置，progressPermille 单独负责百分比，两者不再互相反算
+    var savedPct by remember(article.id) { mutableStateOf(article.progress) }
+    var scrollable by remember(article.id) { mutableStateOf(false) }
 
-    LaunchedEffect(listState, paragraphs.size) {
+    LaunchedEffect(listState, paragraphs.size, ready) {
+        if (!ready) return@LaunchedEffect
         snapshotFlow {
             // 带上scrollOffset，不加的话只有跨段时才发一次，段内滚动百分比不动
             listOf(
@@ -317,22 +331,31 @@ fun ReaderScreen(
         }.collect { v ->
             // 能往前或往后滚都算长文；短文一屏装得下时两者都为假
             scrollable = v[2] == 1 || v[3] == 1
-            val pct = if (total <= 0) 0f
-            else progressOffsetToSave().toFloat() / total
+            val pct = readingStateNow().second / 1000f
             // 按整数百分比节流，不加的话每滚一个像素都改状态，顶栏会一直重组
             if ((savedPct * 100).toInt() != (pct * 100).toInt()) savedPct = pct
         }
     }
+
+    // 恢复完成前不保存，避免启动瞬间把旧进度覆盖成 0
+    val saveNow = rememberUpdatedState<(Boolean) -> Unit> { auto ->
+        if (ready && total > 0) {
+            val (off, permille) = readingStateNow()
+            if (auto) {
+                Log.d("ReaderBar", "G autosave t=${SystemClock.uptimeMillis()} offset=$off permille=$permille lastReadAt=${article.lastReadAt}")
+            }
+            onSaveProgress(off, permille)
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
-            onSaveProgress(progressOffsetToSave())
+            saveNow.value(false)
         }
     }
     LaunchedEffect(article.id) {
         while (true) {
             kotlinx.coroutines.delay(15_000)
-            Log.d("ReaderBar", "G autosave t=${SystemClock.uptimeMillis()} offset=${progressOffsetToSave()} lastReadAt=${article.lastReadAt}")
-            onSaveProgress(progressOffsetToSave())
+            saveNow.value(true)
         }
     }
 
@@ -541,12 +564,12 @@ fun ReaderScreen(
     }
 
     val t = settings.resolvedTheme()
-    // 正文字体。没选过就是衬线，和这个功能出现之前一样
+    // 正文字体：默认设置仍是 Serif；跟随系统传 Default，不再兜底成衬线
     val bodyStyle = remember(settings.fontSize, settings.lineHeight, readingFamily) {
         TextStyle(
             fontSize = settings.fontSize.sp,
             lineHeight = (settings.fontSize * settings.lineHeight).sp,
-            fontFamily = readingFamily ?: FontFamily.Serif
+            fontFamily = readingFamily ?: FontFamily.Default
         )
     }
     val highlightColor = remember(t) { t.text.copy(alpha = 0.14f) }

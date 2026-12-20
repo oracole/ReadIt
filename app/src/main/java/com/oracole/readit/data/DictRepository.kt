@@ -220,6 +220,32 @@ class DictRepository(private val ctx: Context) {
     }
 
     /**
+     * 查词典里对应词条的原始大小写，收藏时用来决定 display_word。
+     * 查不到返回 null，调用方保持原样；同一 sw 大小写词条都存在时优先保留带大写的写法。
+     */
+    suspend fun preferredWord(raw: String): String? = withContext(Dispatchers.IO) {
+        val d = db ?: return@withContext null
+        val w = raw.trim()
+        if (w.isEmpty() || !w.any { it.isLetter() }) return@withContext null
+        val sw = stripWord(w)
+        if (sw.isEmpty()) return@withContext null
+        // 纯字母查询避开含标点的缩写词条，例如 mice 不被 M.I.C.E. 抢走；
+        // 词组/带标点查询再用对应的 flag。
+        val inputFlag = if (w.all { it.isLetter() }) 0 else 1
+        val all = ArrayList<Pair<String, Int>>()
+        d.rawQuery("SELECT word,flag FROM dict WHERE sw=?", arrayOf(sw)).use { c ->
+            while (c.moveToNext()) {
+                val word = c.getString(0)
+                if (!word.isNullOrBlank()) all.add(word to c.getInt(1))
+            }
+        }
+        if (all.isEmpty()) return@withContext null
+        val sameFlag = all.filter { it.second == inputFlag }.map { it.first }
+        val pool = if (sameFlag.isNotEmpty()) sameFlag else all.map { it.first }
+        choosePreferredWord(w, pool)
+    }
+
+    /**
      * 查原形。收藏时用：把 went 归到 go，避免同一个词收成两条
      *
      * 以离线 lemma 表为准（19.4 万条，确定性），查不到就返回原词，
@@ -338,4 +364,17 @@ class DictRepository(private val ctx: Context) {
         d.close()
         return n to "内置"
     }
+}
+
+/**
+ * 从同 sw 的候选词条写法里选择收藏用的大小写：
+ * 有带大写的写法就优先带大写的（两个都在时保留大写），否则保持小写；
+ * 同组里优先与输入完全同写法的，其次取较短、字典序稳定的那个。
+ */
+internal fun choosePreferredWord(raw: String, candidates: List<String>): String? {
+    if (candidates.isEmpty()) return null
+    val withUpper = candidates.filter { s -> s.any { it.isUpperCase() } }
+    val pool = if (withUpper.isNotEmpty()) withUpper else candidates
+    return pool.firstOrNull { it == raw }
+        ?: pool.minWithOrNull(compareBy<String>({ it.length }, { it }))
 }

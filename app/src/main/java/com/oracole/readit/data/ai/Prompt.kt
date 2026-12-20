@@ -37,6 +37,7 @@ object Prompt {
 base 的写法：填「在这句话里，这个词实际属于哪个词」的原形。
 它和形态还原不是一回事 —— found 在这句里是「建立」就填 found，
 是「找到」才填 find。rose 当玫瑰用就填 rose，当 rise 的过去式才填 rise。
+缩写按展开后的词组填写：you're 填 you are，gonna 填 going to，won't 填 will not。
 base 的大小写
 按照英语规则，需要大写的则保留大写，比如 Jack、GitHub、Android
 其它词一律小写，词在句子中的位置不影响大小写判断
@@ -75,6 +76,7 @@ dict_gloss：这个词组本身的通用义，像词典条目，格式「词性�
 
 base 的写法：填这个词组的原形，动词要还原成原形，后面的介词或副词保持不变。
 gave up 填 give up，took care of 填 take care of，was looking forward to 填 look forward to。
+缩写按展开后的词组填写：you're 填 you are，gonna 填 going to，won't 填 will not。
 
 base 的大小写
 按照英语规则，需要大写的则保留大写，比如 GitHub Actions、Oxford University
@@ -91,8 +93,9 @@ base 的大小写
 规则：
 1. 按语境判断实际词元，不做机械去词尾：found 表示「建立」时原形仍是 found，表示「找到」时是 find；rose 表示「玫瑰」时仍是 rose，表示「升起」时是 rise。
 2. 输入可能是词组：整体还原，动词变原形，后面的介词或副词保持不变，如 gave up → give up，took care of → take care of。
-3. base 的大小写：专有名词、缩写、商标等英语规则必须大写的保留大写，如 GitHub、English；其它一律小写，即使位于句首也小写，如句首 Medicine → medicine。
-4. 不解释，不返回释义、词性等其它字段。
+3. 输入是缩写时，base 填展开后的词组：you're → you are，gonna → going to，won't → will not。
+4. base 的大小写：专有名词、缩写、商标等英语规则必须大写的保留大写，如 GitHub、English；其它一律小写，即使位于句首也小写，如句首 Medicine → medicine。
+5. 不解释，不返回释义、词性等其它字段。
 
 输出 json（严格遵守，只有 base 字段）：
 {

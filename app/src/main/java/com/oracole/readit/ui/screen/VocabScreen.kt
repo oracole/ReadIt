@@ -3,7 +3,6 @@ package com.oracole.readit.ui.screen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -53,13 +52,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.oracole.readit.ui.theme.Motion
 import com.oracole.readit.data.VocabItem
 import com.oracole.readit.ui.component.AiAnswerCard
+import com.oracole.readit.ui.component.UnderlineTabs
 
 private enum class Filter(val label: String) { ALL("全部"), LEARNING("生词"), KNOWN("熟词") }
 
@@ -412,22 +411,16 @@ fun VocabScreen(
                 label = "searchPanel"
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    SingleChoiceSegmentedButtonRow(
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                    ) {
-                        listOf("词典", "收藏", "AI").forEachIndexed { i, label ->
-                            SegmentedButton(
-                                selected = searchKind == i,
-                                onClick = {
-                                    // 只切类型，不清任何结果，
-                                    // 每个类型的结果各自保留，切回来直接看见
-                                    if (searchKind != i) searchKind = i
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(i, 3)
-                            ) { Text(label) }
+                    // 和浏览态的 全部/生词/熟词 用同一套下划线标签设计
+                    UnderlineTabs(
+                        labels = listOf("词典", "收藏", "AI"),
+                        selectedIndex = searchKind,
+                        onSelect = {
+                            // 只切类型，不清任何结果，
+                            // 每个类型的结果各自保留，切回来直接看见
+                            if (searchKind != it) searchKind = it
                         }
-                    }
+                    )
                     // 用 weight 占满剩余高度，否则内部 verticalScroll 没有高度约束
                     // 内容超过一屏时滚不动
                     Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -486,86 +479,17 @@ fun VocabScreen(
             ) {
             Column(Modifier.fillMaxWidth()) {
             // 下划线标签：三项等宽，选中主色文字 + 数字小徽标，底部短指示条滑动
-            Column(Modifier.fillMaxWidth().alpha(if (selecting) 0.4f else 1f)) {
-                BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp)) {
-                    val tabWidth = maxWidth / 3
-                    val indicatorX by animateDpAsState(
-                        targetValue = tabWidth * filter + (tabWidth - 46.dp) / 2,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        ),
-                        label = "vocabFilterIndicator"
-                    )
-                    // 底部细分隔线
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    )
-                    Row(Modifier.fillMaxSize()) {
-                        listOf(
-                            "全部" to items.size,
-                            "生词" to learning.size,
-                            "熟词" to known.size
-                        ).forEachIndexed { i, (label, count) ->
-                            val selected = filter == i
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clickable(enabled = !selecting) {
-                                        filter = i
-                                        onFilterChange(i)
-                                    },
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    label,
-                                    fontSize = 15.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.08f)
-                                        )
-                                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        "$count",
-                                        fontSize = 11.sp,
-                                        lineHeight = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (selected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outline
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    // 选中指示条
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomStart)
-                            .offset(x = indicatorX)
-                            .width(46.dp)
-                            .height(3.dp)
-                            .background(
-                                MaterialTheme.colorScheme.primary,
-                                RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
-                            )
-                    )
-                }
-            }
+            UnderlineTabs(
+                labels = listOf("全部", "生词", "熟词"),
+                counts = listOf(items.size, learning.size, known.size),
+                selectedIndex = filter,
+                enabled = !selecting,
+                onSelect = {
+                    filter = it
+                    onFilterChange(it)
+                },
+                modifier = Modifier.alpha(if (selecting) 0.4f else 1f)
+            )
 
             AnimatedContent(
                 targetState = filter,

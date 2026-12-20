@@ -242,9 +242,10 @@ fun VocabDetailScreen(
             Spacer(Modifier.height(10.dp))
             // 四项和释义卡片的 chip 一一对应，点一下直接出结果
             // 传入的是 tab 标识，由上层决定用哪条提示词
+            // 统一用 dp：左右内边距略增、chip 间距继续缩小
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf(
                     "ROOT" to "词根",
@@ -253,11 +254,26 @@ fun VocabDetailScreen(
                     "EXAMPLE" to "例句",
                     "PHONETIC" to "音标"
                 ).forEach { (key, label) ->
-                    AssistChip(
+                    Surface(
                         onClick = { runAsk(key) },
                         enabled = !asking,
-                        label = { Text(label, style = MaterialTheme.typography.labelMedium) }
-                    )
+                        shape = RoundedCornerShape(9.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                            alpha = if (asking) 0.3f else 0.6f
+                        ),
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                            alpha = if (asking) 0.5f else 1f
+                        )
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
+                            ),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -277,7 +293,7 @@ fun VocabDetailScreen(
                         askInput = ""
                     },
                     enabled = askInput.isNotBlank() && !asking
-                ) { Text("问") }
+                ) { Text("提问") }
             }
 
             // 历史：默认全部折叠，点一下展开，长按删除

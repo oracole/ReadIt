@@ -14,8 +14,8 @@ android {
         applicationId = "com.oracole.readit"
         minSdk = 33
         targetSdk = 34
-        versionCode = 164
-        versionName = "1.12.1"
+        versionCode = 165
+        versionName = "1.13.0"
     }
 
     // 签名配置从 local.properties 读，那个文件不进仓库。

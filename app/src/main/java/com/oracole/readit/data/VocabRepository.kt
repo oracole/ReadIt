@@ -306,7 +306,9 @@ class VocabRepository(private val ctx: Context) {
         articleId: Long?,
         articleTitle: String?,
         wordForm: String?,
-        base: String? = null
+        base: String? = null,
+        /** 词典确认过的大小写写法；不传则沿用 base / 原词 */
+        displayWord: String? = null
     ): Long = withContext(Dispatchers.IO) {
         val db = helper.writableDatabase
         val now = System.currentTimeMillis()
@@ -339,8 +341,9 @@ class VocabRepository(private val ctx: Context) {
         } else {
             db.insert("vocab", null, ContentValues().apply {
                 put("word", key)
-                // display_word 存原形，列表里显示 go 而不是 went
-                put("display_word", if (base != null) base else word)
+                // display_word 存原形，列表里显示 go 而不是 went；
+                // 词典查得到时按词典原始大小写写
+                put("display_word", displayWord ?: if (base != null) base else word)
                 put("phonetic", phonetic)
                 put("translation", translation)
                 put("status", 0)
