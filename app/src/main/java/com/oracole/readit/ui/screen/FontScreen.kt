@@ -385,7 +385,7 @@ private fun FontPreview(family: FontFamily?, fontName: String) {
     val secondary = colors.onSurfaceVariant
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Row(
-            Modifier.fillMaxWidth().height(18.dp),
+            Modifier.fillMaxWidth().height(20.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -400,8 +400,8 @@ private fun FontPreview(family: FontFamily?, fontName: String) {
                 modifier = Modifier.padding(start = 12.dp)
             )
         }
-        Spacer(Modifier.height(2.dp))
-        Box(Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.CenterStart) {
+        Spacer(Modifier.height(5.dp))
+        Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.CenterStart) {
             Text(
                 "关令直骨",
                 style = MaterialTheme.typography.bodyLarge.copy(
@@ -417,9 +417,9 @@ private fun FontPreview(family: FontFamily?, fontName: String) {
                 modifier = Modifier.fillMaxWidth()
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(7.dp))
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(9.dp))
         Text(
             "The quick brown fox jumps over the lazy dog",
             style = MaterialTheme.typography.bodyMedium.copy(
@@ -454,7 +454,7 @@ private fun FontPreview(family: FontFamily?, fontName: String) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().height(22.dp)
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
     }
 }
@@ -476,7 +476,7 @@ private fun FontBlock(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         content = content
     )
@@ -485,7 +485,7 @@ private fun FontBlock(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun BlockDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 16.dp),
+        modifier = Modifier.padding(horizontal = 18.dp),
         color = MaterialTheme.colorScheme.outlineVariant
     )
 }
@@ -532,14 +532,14 @@ private fun FontRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .height(62.dp)
+            .height(66.dp)
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.width(34.dp),
+            Modifier.width(36.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -552,7 +552,7 @@ private fun FontRow(
                 maxLines = 1
             )
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 font.label,
@@ -562,6 +562,7 @@ private fun FontRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(Modifier.height(2.dp))
             Text(
                 font.desc,
                 style = MaterialTheme.typography.bodySmall,
@@ -713,8 +714,8 @@ private fun FontTag(text: String) {
         color = colors.onPrimary,
         maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(5.dp))
             .background(colors.primary)
-            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
     )
 }

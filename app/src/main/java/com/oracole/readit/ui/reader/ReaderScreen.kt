@@ -72,7 +72,9 @@ import com.oracole.readit.data.ai.DeepSeekClient
 import com.oracole.readit.data.ai.ChatApi
 import com.oracole.readit.data.ai.ErrorKind
 import com.oracole.readit.data.ai.Prompt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -266,50 +268,62 @@ fun ReaderScreen(
     // 只滚到段首会把段内精确位置丢掉，退出又把段首写回去，进度只减不增
     var restored by remember(article.id) { mutableStateOf(false) }
     var ready by remember(article.id) { mutableStateOf(false) }
-    LaunchedEffect(offsets, article.id) {
-        if (restored || offsets.isEmpty()) return@LaunchedEffect
-        restored = true
-        if (article.progressOffset > 0) {
-            scrollToAnchor(listState, offsets, total, article.progressOffset, gapPx)
-        }
-        withFrameNanos { }
-        ready = true
-    }
 
     // ---- 从词汇详情跳进来时的定位 ----
-    // 找到锚点所在的段落与字符偏移
-    val anchor = remember(anchorSentence, paraList) {
-        val sent = anchorSentence?.trim().orEmpty()
-        if (sent.isEmpty()) return@remember null
-        val key = sent.take(40)
-        val hit = paraList.firstOrNull { it.first.contains(key) } ?: return@remember null
-        val paraStart = hit.second
-        val local = hit.first.indexOf(key)
-        if (local < 0) return@remember null
-        val absStart = paraStart + local
-        val absEnd = (absStart + sent.length).coerceAtMost(paraStart + hit.first.length)
-        Triple(paraStart, absStart to absEnd, hit.first)
+    // 找到锚点所在的段落、句子，以及句子里具体词形的字符区间
+    val anchor = remember(anchorSentence, anchorWord, paraList) {
+        locateAnchor(paraList, anchorSentence, anchorWord)
     }
-
     var flashRanges by remember { mutableStateOf<List<Pair<Int, Int>>>(emptyList()) }
     var returnOffset by remember { mutableStateOf<Int?>(null) }
-    var jumped by remember(article.id, anchorSentence) { mutableStateOf(false) }
+    var jumped by remember(article.id, anchorSentence, anchorWord) { mutableStateOf(false) }
 
-    LaunchedEffect(anchor) {
-        val a = anchor ?: return@LaunchedEffect
-        if (jumped) return@LaunchedEffect
-        jumped = true
-        // 记住跳走前的阅读位置，供回到阅读进度使用
-        val prev = readOffsetNow()
-        val idx = offsets.indexOfLast { it <= a.second.first }.coerceAtLeast(0)
-        // 动画滚动到目标段
-        listState.animateScrollToItem(idx)
-        delay(220)
-        flashRanges = listOf(a.second)
-        returnOffset = prev
-        // 闪烁结束后清掉，避免重进页面又闪
-        delay(1400)
-        flashRanges = emptyList()
+    // 恢复进度和锚点跳转必须在同一个 effect 里，否则两边都会滚列表、互相覆盖
+    // 有锚点时跳转优先，不再恢复上次进度；跳完才 ready，避免把旧位置写回去
+    LaunchedEffect(offsets, article.id, anchor) {
+        if (offsets.isEmpty()) return@LaunchedEffect
+        val target = anchor
+        if (target != null) {
+            if (jumped) return@LaunchedEffect
+            jumped = true
+            // 记住跳走前的阅读位置，供“回到阅读进度”使用
+            // 首次进入时列表还没恢复，直接取已保存的偏移
+            val prev = if (!restored && article.progressOffset > 0) {
+                article.progressOffset
+            } else {
+                readOffsetNow()
+            }
+            restored = true
+            flashRanges = emptyList()
+            // 滚到目标词起点（找不到词形时是句子起点），长段落里也能把目标滚进视口
+            val scrolled = try {
+                scrollToAnchor(
+                    listState, offsets, total, target.scrollOffset, gapPx, animate = true
+                )
+                true
+            } catch (e: CancellationException) {
+                // 用户抢先拖动列表会取消滚动动画，但页面还在，要继续自动保存
+                if (!isActive) throw e
+                false
+            }
+            ready = true
+            returnOffset = prev
+            if (scrolled) {
+                delay(220)
+                flashRanges = listOf(target.flashRange)
+                // 闪烁结束后清掉，避免重进页面又闪
+                delay(1400)
+                flashRanges = emptyList()
+            }
+        } else {
+            if (restored) return@LaunchedEffect
+            restored = true
+            if (article.progressOffset > 0) {
+                scrollToAnchor(listState, offsets, total, article.progressOffset, gapPx)
+            }
+            withFrameNanos { }
+            ready = true
+        }
     }
 
     // ---- 进度 ----

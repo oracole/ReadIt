@@ -1,5 +1,6 @@
 package com.oracole.readit.ui.reader
 
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.withFrameNanos
@@ -87,23 +88,24 @@ internal fun readProgressPermille(topOffset: Int, visibleChars: Float, total: In
 
 /**
  * 把偏移对应的位置滚到视口顶部：先定位段首，等该段完成布局后
- * 按文字高度（扣掉段间距）补滚段内比例。最多等 3 帧；
- * 用户已经先动过列表就放弃，不和手指抢。
+ * 按文字高度（扣掉段间距）补滚段内比例。最多等 8 帧（首帧可能还没测量）；
+ * 用户已经先动过列表就放弃，不和手指抢。animate 为真时用于来源跳转的动画滚动。
  */
 internal suspend fun scrollToAnchor(
     state: LazyListState,
     offsets: IntArray,
     total: Int,
     offset: Int,
-    gapPx: Float
+    gapPx: Float,
+    animate: Boolean = false
 ) {
     if (offsets.isEmpty()) return
     val idx = paraIndexAt(offsets, offset)
     val frac = paraFracAt(offsets, total, offset)
-    state.scrollToItem(idx)
+    if (animate) state.animateScrollToItem(idx) else state.scrollToItem(idx)
     if (frac <= 0f) return
     var itemH = 0
-    for (i in 0 until 3) {
+    for (i in 0 until 8) {
         if (itemH > 0) break
         withFrameNanos { }
         itemH = state.layoutInfo.visibleItemsInfo
@@ -112,5 +114,99 @@ internal suspend fun scrollToAnchor(
     if (itemH <= 0) return
     if (state.firstVisibleItemIndex != idx || state.firstVisibleItemScrollOffset > 2) return
     val textH = (itemH.toFloat() - gapPx).coerceAtLeast(1f)
-    state.scrollBy(frac * textH)
+    if (animate) state.animateScrollBy(frac * textH) else state.scrollBy(frac * textH)
+}
+
+/** 来源跳转的定位结果。区间都是全文偏移；wordRange 为 null 表示只命中了句子。 */
+internal data class AnchorLocation(
+    val paraIndex: Int,
+    val sentenceRange: Pair<Int, Int>,
+    val wordRange: Pair<Int, Int>?
+) {
+    /** 闪烁区间：有具体词形就闪词，否则退回整句 */
+    val flashRange: Pair<Int, Int> get() = wordRange ?: sentenceRange
+    /** 滚动到这里：词形起点优先，保证长段落里目标词也能进视口 */
+    val scrollOffset: Int get() = flashRange.first
+}
+
+/** 去掉空白和标点后的检索文本，以及每个字符在原文里的下标 */
+private class SearchText(val text: String, val origIndex: IntArray)
+
+private fun normalizeForSearch(src: String): SearchText {
+    val sb = StringBuilder(src.length)
+    val idx = IntArray(src.length)
+    var n = 0
+    for (i in src.indices) {
+        val c = src[i]
+        if (c.isLetterOrDigit()) {
+            sb.append(c.lowercaseChar())
+            idx[n++] = i
+        }
+    }
+    return SearchText(sb.toString(), idx.copyOf(n))
+}
+
+/**
+ * 在规范化文本里找 needle，再映射回原文下标；
+ * 两端要求落在原词的边界上，避免 run 命中 running 里面。
+ */
+private fun indexOfSearch(text: String, norm: SearchText, needle: String): Pair<Int, Int>? {
+    if (needle.isEmpty() || needle.length > norm.text.length) return null
+    var from = 0
+    while (from <= norm.text.length - needle.length) {
+        val at = norm.text.indexOf(needle, from)
+        if (at < 0) return null
+        val start = norm.origIndex[at]
+        val end = norm.origIndex[at + needle.length - 1] + 1
+        val leftOk = start == 0 || !text[start - 1].isLetterOrDigit()
+        val rightOk = end >= text.length || !text[end].isLetterOrDigit()
+        if (leftOk && rightOk) return start to end
+        from = at + 1
+    }
+    return null
+}
+
+/** 句子区间两端把紧贴的引号、句号等标点带上，和整句高亮范围一致 */
+private fun expandSentenceBounds(text: String, start: Int, end: Int): Pair<Int, Int> {
+    var s = start
+    var e = end
+    while (s > 0 && !text[s - 1].isLetterOrDigit() && !text[s - 1].isWhitespace()) s--
+    while (e < text.length && !text[e].isLetterOrDigit() && !text[e].isWhitespace()) e++
+    return s to e
+}
+
+/**
+ * 在段落列表里定位来源锚点。
+ * 句子匹配忽略大小写、空白与标点差异（含撇号、连字符）；命中后在句子里再找具体词形
+ * （支持词组和多空格），找不到词形就只返回句子区间。空句子返回 null，空词形退回句子。
+ * 纯函数，调用方 ReaderScreen；单元测试 AnchorLocatorTest。
+ */
+internal fun locateAnchor(
+    paragraphs: List<Pair<String, Int>>,
+    anchorSentence: String?,
+    anchorWord: String?
+): AnchorLocation? {
+    val sentence = anchorSentence?.trim().orEmpty()
+    if (sentence.isEmpty()) return null
+    val sentenceNeedle = normalizeForSearch(sentence).text
+    if (sentenceNeedle.isEmpty()) return null
+    val wordNeedle = anchorWord?.trim()?.let { normalizeForSearch(it).text }.orEmpty()
+
+    for ((paraIndex, para) in paragraphs.withIndex()) {
+        val text = para.first
+        val paraStart = para.second
+        val hit = indexOfSearch(text, normalizeForSearch(text), sentenceNeedle) ?: continue
+        val (sStart, sEnd) = expandSentenceBounds(text, hit.first, hit.second)
+        val sentenceRange = (paraStart + sStart) to (paraStart + sEnd)
+        var wordRange: Pair<Int, Int>? = null
+        if (wordNeedle.isNotEmpty()) {
+            val within = text.substring(sStart, sEnd)
+            val w = indexOfSearch(within, normalizeForSearch(within), wordNeedle)
+            if (w != null) {
+                wordRange = (paraStart + sStart + w.first) to (paraStart + sStart + w.second)
+            }
+        }
+        return AnchorLocation(paraIndex, sentenceRange, wordRange)
+    }
+    return null
 }

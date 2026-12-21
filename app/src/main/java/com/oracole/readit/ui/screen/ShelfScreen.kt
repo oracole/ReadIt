@@ -65,8 +65,6 @@ fun ShelfScreen(
     onToggleFavorite: (Article) -> Unit,
     onRename: (Article, String) -> Unit,
     onDelete: (Article) -> Unit,
-    onFavoriteBatch: (Set<Long>, Boolean) -> Unit,
-    onDeleteBatch: (Set<Long>) -> Unit,
     // 多选状态由外层持有，底栏要在dock和操作条之间二选一，只有外层知道
     selecting: Boolean = false,
     onSelectingChange: (Boolean) -> Unit = {},
@@ -84,6 +82,26 @@ fun ShelfScreen(
 
     fun exitSelect() { onSelectingChange(false); selected.clear() }
 
+    // 多选期间只允许操作当前可见列表里的文章：一旦有选中项从当前分组消失
+    // （如在「收藏」分组下批量取消收藏，或文章被删除），直接退出多选，
+    // 避免隐藏的选中项继续被计数或被下一次批量操作带上
+    LaunchedEffect(selecting, onlyFavorite, articles) {
+        if (!selecting) return@LaunchedEffect
+        val visibleIds = if (onlyFavorite) {
+            articles.asSequence().filter { it.isFavorite }.map { it.id }.toHashSet()
+        } else {
+            articles.asSequence().map { it.id }.toHashSet()
+        }
+        if (selected.any { it !in visibleIds }) {
+            onSelectingChange(false)
+            selected.clear()
+        }
+    }
+
+    // 进入多选时收起可能还开着的排序菜单，避免退出多选后自己弹回来
+    LaunchedEffect(selecting) {
+        if (selecting) sortMenu = false
+    }
 
     androidx.activity.compose.BackHandler(enabled = selecting) { exitSelect() }
 
@@ -93,20 +111,23 @@ fun ShelfScreen(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets.statusBars.only(WindowInsetsSides.Top),
         topBar = {
-            if (selecting) {
-                TopAppBar(
-                    title = {
-                        Text(if (selected.isEmpty()) "选择文章" else "已选 ${selected.size} 篇")
-                    },
-                    navigationIcon = {
+            // 多选时沿用同一个大标题顶栏，高度和滚动行为不变，整页不会上下跳
+            // 退出按钮放右侧，标题起点也和「书架」一致
+            MediumTopAppBar(
+                title = {
+                    Text(if (selecting) {
+                        if (selected.isEmpty()) "选择文章" else "已选 ${selected.size} 篇"
+                    } else "书架")
+                },
+                actions = {
+                    if (selecting) {
                         IconButton(onClick = { exitSelect() }) {
                             Icon(Icons.Filled.Close, "退出多选")
                         }
                     }
-                )
-            } else {
-                MediumTopAppBar(title = { Text("书架") }, scrollBehavior = scrollBehavior)
-            }
+                },
+                scrollBehavior = scrollBehavior
+            )
         },
         floatingActionButton = {
             if (articles.isNotEmpty() && !selecting) {
@@ -140,20 +161,32 @@ fun ShelfScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // 全圆pill：选中实底主色、未选中实底灰、无描边、显式涟漪
-                    ShelfFilterChip(!onlyFavorite, "全部") { onlyFavorite = false }
-                    ShelfFilterChip(onlyFavorite, "收藏") { onlyFavorite = true }
+                    // 多选期间禁用筛选切换，避免选中项被切到另一分组后隐藏
+                    ShelfFilterChip(!onlyFavorite, "全部", enabled = !selecting) { onlyFavorite = false }
+                    ShelfFilterChip(onlyFavorite, "收藏", enabled = !selecting) { onlyFavorite = true }
                     Box(Modifier.weight(1f))
                     Box {
-                        TextButton(onClick = { sortMenu = true }) {
+                        val sortEnabled = !selecting
+                        val sortContentColor = if (sortEnabled) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        }
+                        TextButton(
+                            onClick = { sortMenu = true },
+                            enabled = sortEnabled
+                        ) {
                             Text(
                                 when (sortMode) { 1 -> "导入时间"; 2 -> "标题"; else -> "最近阅读" },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = sortContentColor
                             )
-                            Icon(Icons.Filled.ArrowDropDown, null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Filled.ArrowDropDown, null, tint = sortContentColor)
                         }
-                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                        DropdownMenu(
+                            expanded = sortMenu && sortEnabled,
+                            onDismissRequest = { sortMenu = false }
+                        ) {
                             DropdownMenuItem(text = { Text("最近阅读") }, onClick = { sortMode = 0; sortMenu = false })
                             DropdownMenuItem(text = { Text("导入时间") }, onClick = { sortMode = 1; sortMenu = false })
                             DropdownMenuItem(text = { Text("标题") }, onClick = { sortMode = 2; sortMenu = false })
@@ -296,12 +329,25 @@ internal fun orderShelfArticles(articles: List<Article>, orderIds: List<Long>): 
  */
 @Suppress("DEPRECATION_ERROR")
 @Composable
-private fun ShelfFilterChip(selected: Boolean, label: String, onClick: () -> Unit) {
+private fun ShelfFilterChip(
+    selected: Boolean,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
     val interaction = remember { MutableInteractionSource() }
-    val container = if (selected) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.surfaceVariant
-    val labelColor = if (selected) MaterialTheme.colorScheme.onPrimary
-    else MaterialTheme.colorScheme.onSurfaceVariant
+    val container = when {
+        !enabled && selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+        selected -> MaterialTheme.colorScheme.primary
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val labelColor = when {
+        !enabled && selected -> MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.38f)
+        selected -> MaterialTheme.colorScheme.onPrimary
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     val rippleColor = if (selected) MaterialTheme.colorScheme.onPrimary
     else MaterialTheme.colorScheme.primary
     Surface(
@@ -313,6 +359,7 @@ private fun ShelfFilterChip(selected: Boolean, label: String, onClick: () -> Uni
             .clickable(
                 interactionSource = interaction,
                 indication = rememberRipple(bounded = true, color = rippleColor),
+                enabled = enabled,
                 onClick = onClick
             )
     ) {
@@ -435,10 +482,6 @@ private fun ArticleCard(
                 }
             }
             Spacer(Modifier.width(10.dp))
-            if (selecting) {
-                Checkbox(checked = checked, onCheckedChange = { onClick() })
-                Spacer(Modifier.width(2.dp))
-            }
             Column(Modifier.weight(1f)) {
                 // 两行：文章标题通常比词组长得多，一行几乎必然截断
                 Text(
@@ -473,6 +516,11 @@ private fun ArticleCard(
                         tint = if (a.isFavorite) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                     )
+                }
+            } else {
+                // 复用右侧收藏按钮的位置，标题和左侧进度条的宽度都不变
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Checkbox(checked = checked, onCheckedChange = { onClick() })
                 }
             }
         }
@@ -606,6 +654,11 @@ fun ShelfSelectionBar(
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
 
+    // 选中项被清空时收起确认框，避免对空集合弹删除确认
+    LaunchedEffect(selectedCount) {
+        if (selectedCount == 0) confirmDelete = false
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -638,7 +691,8 @@ fun ShelfSelectionBar(
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.error
                 )
-            ) { Text("删除", maxLines = 1, softWrap = false,
+            ) { Text("删除 $selectedCount 篇文章", maxLines = 1, softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelLarge) }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

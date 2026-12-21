@@ -440,9 +440,9 @@ fun DefinitionSheet(
             HorizontalDivider(color = t.text.copy(alpha = 0.12f))
             Spacer(Modifier.height(14.dp))
 
-            // 保持左对齐 + 固定小间距（统一用 dp），不铺满整行
+            // 分段圆角：两端圆头、中间 8dp 圆角，相邻只隔 2dp；宽度不够时换行
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 SenseTab.entries.forEach { tab ->
@@ -572,43 +572,56 @@ private fun TabChip(
         open -> "${tab.label} ▾"
         else -> tab.label
     }
-    val error = MaterialTheme.colorScheme.error
+    val colors = MaterialTheme.colorScheme
+    // 分段圆角：首尾外端 16dp 圆头（等高于 32dp 胶囊），中间四角 8dp
+    val isFirst = tab.ordinal == 0
+    val isLast = tab.ordinal == SenseTab.entries.lastIndex
+    val pill = 16.dp
+    val inner = 8.dp
+    val shape = when {
+        isFirst && isLast -> RoundedCornerShape(pill)
+        isFirst -> RoundedCornerShape(
+            topStart = pill, bottomStart = pill, topEnd = inner, bottomEnd = inner
+        )
+        isLast -> RoundedCornerShape(
+            topStart = inner, bottomStart = inner, topEnd = pill, bottomEnd = pill
+        )
+        else -> RoundedCornerShape(inner)
+    }
     val bg by animateColorAsState(
         targetValue = when {
-            isError -> error.copy(alpha = 0.10f)
-            open -> t.text.copy(alpha = 0.13f)
-            else -> t.text.copy(alpha = 0.055f)
+            isError -> colors.errorContainer
+            open -> colors.primary
+            else -> t.text.copy(alpha = if (t.isDark) 0.10f else 0.08f)
         },
         animationSpec = tween(180), label = "chipBg"
     )
     val fg by animateColorAsState(
         targetValue = when {
-            isError -> error
-            open -> t.text
-            else -> t.secondary
+            isError -> colors.onErrorContainer
+            open -> colors.onPrimary
+            else -> t.text.copy(alpha = 0.88f)
         },
         animationSpec = tween(180), label = "chipFg"
     )
-    // 浅底方角小块：9dp 圆角、去掉描边；未展开为极浅底，展开加深，出错整体转成浅红底红字
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(9.dp),
+        shape = shape,
         color = bg
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                letterSpacing = 0.sp
-            ),
-            fontWeight = if (open) FontWeight.SemiBold else FontWeight.Medium,
-            color = fg,
-            maxLines = 1,
-            softWrap = false,
-            // 展开态尾部多一个 ▾、加载态多一个 ···；上下 6dp 总高 30dp，左右 9.5dp
-            modifier = Modifier.padding(horizontal = 9.5.dp, vertical = 6.dp)
-        )
+        Box(
+            Modifier.height(32.dp).padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (open) FontWeight.SemiBold else FontWeight.Medium,
+                color = fg,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 

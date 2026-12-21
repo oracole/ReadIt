@@ -2,7 +2,8 @@ package com.oracole.readit.ui.screen
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -15,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.text.BasicTextField
@@ -34,6 +36,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.statusBars
@@ -50,6 +55,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -650,29 +659,86 @@ private fun VocabRow(
                 )
             }
             if (!selecting) {
-                val bg by animateColorAsState(
-                    targetValue = if (item.isKnown) MaterialTheme.colorScheme.primary
-                    else androidx.compose.ui.graphics.Color.Transparent,
-                    animationSpec = tween(200), label = "chipBg"
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (item.isKnown) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(200), label = "chipFg"
-                )
-                AssistChip(
-                    onClick = onToggleKnown,
-                    label = {
-                        Text(
-                            if (item.isKnown) "熟词" else "标熟",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    colors = AssistChipDefaults.assistChipColors(containerColor = bg, labelColor = fg),
-                    border = if (item.isKnown) null else AssistChipDefaults.assistChipBorder(enabled = true)
-                )
+                KnownAction(item.isKnown, onToggleKnown)
             }
         }
+    }
+}
+
+@Composable
+private fun KnownAction(known: Boolean, onToggle: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val progress = remember(known) { Animatable(if (known) 1f else 0f) }
+    var pending by remember(known) { mutableStateOf(false) }
+    val toggle by rememberUpdatedState(onToggle)
+    val latestKnown by rememberUpdatedState(known)
+    val fraction = progress.value
+    val outlineScale = 0.89f
+    val color = lerp(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onSurfaceVariant, fraction)
+    val presses = remember { MutableInteractionSource() }
+    Row(
+        // 占位加宽 2dp 后右移补偿 1dp，保持按钮中心不变。
+        modifier = Modifier.offset(x = 7.dp)
+            .clickable(
+                interactionSource = presses, indication = null,
+                role = Role.Button, onClickLabel = if (known) "退回生词" else "标为熟词"
+            ) {
+                if (pending) return@clickable
+                pending = true
+                // 筛选页会直接移除该行，先画完对勾；滚出屏幕取消动画时仍提交点击。
+                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    try {
+                        progress.animateTo(
+                            if (known) 0f else 1f,
+                            tween(if (known) 130 else 200, easing = LinearOutSlowInEasing)
+                        )
+                    } finally {
+                        if (latestKnown == known) toggle()
+                    }
+                    // 正常回写会按 known 重建状态；迟迟没有回写则恢复原状，允许重试。
+                    kotlinx.coroutines.delay(1500)
+                    if (latestKnown == known) {
+                        progress.snapTo(if (known) 1f else 0f)
+                        pending = false
+                    }
+                }
+            }
+            .sizeIn(minWidth = 77.dp, minHeight = 48.dp)
+            .wrapContentSize()
+            .scale(0.95f)
+            .clip(RoundedCornerShape(12.1.dp * outlineScale))
+            .background(color.copy(alpha = 0.13f))
+            .indication(presses, ripple(color = if (known) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.primary))
+            // 浅底与涟漪共用轮廓，随对勾动画一起变宽。
+            .sizeIn(
+                minWidth = (54.33.dp + 21.78.dp * fraction) * outlineScale + 4.dp,
+                minHeight = 39.16.dp * outlineScale
+            )
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (fraction > 0f) {
+            Box(Modifier.width(18.dp * fraction), contentAlignment = Alignment.CenterStart) {
+                Canvas(Modifier.requiredSize(14.dp)) {
+                    val start = Offset(size.width * .16f, size.height * .51f)
+                    val bend = Offset(size.width * .41f, size.height * .75f)
+                    val end = Offset(size.width * .86f, size.height * .25f)
+                    val first = (fraction * 3f).coerceAtMost(1f)
+                    drawLine(color, start, start + (bend - start) * first, 1.5.dp.toPx(), StrokeCap.Round)
+                    if (first == 1f) {
+                        val second = (fraction * 3f - 1f) / 2f
+                        drawLine(color, bend, bend + (end - bend) * second, 1.5.dp.toPx(), StrokeCap.Round)
+                    }
+                }
+            }
+        }
+        Text(
+            if (fraction >= .5f) "熟词" else "标熟",
+            color = color, style = MaterialTheme.typography.labelSmall,
+            fontSize = 13.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false
+        )
     }
 }
 

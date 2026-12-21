@@ -293,6 +293,13 @@ fun ReadItApp(
             if (shelfOrder.isEmpty()) shelfOrder = initial.map { it.id }
         }
     }
+    // 离开书架页或切到别的 tab 时退出书架多选，避免返回后还残留选中项
+    LaunchedEffect(route, index) {
+        if ((route != Route.Main || index != 0) && shelfSelecting) {
+            shelfSelecting = false
+            shelfSelected.clear()
+        }
+    }
     // 书架和阅读页期间保持顺序不动；切到词汇页、设置页等其他页面时按最新阅读顺序更新
     val shelfVisible = route == Route.Main && index == 0
     val inReader = route is Route.Reader
@@ -1061,6 +1068,10 @@ fun ReadItApp(
                                                     vocabSelecting = false
                                                     vocabSelected.clear()
                                                 }
+                                                if (i != 0 && shelfSelecting) {
+                                                    shelfSelecting = false
+                                                    shelfSelected.clear()
+                                                }
                                             },
                                             icon = { Icon(if (index == i) tab.filled else tab.outlined, tab.label) },
                                             label = { Text(tab.label) }
@@ -1115,11 +1126,7 @@ fun ReadItApp(
                                     onOpen = { go(Route.Reader(it.id)) },
                                     onToggleFavorite = { scope.launch { repo.toggleFavorite(it.id) } },
                                     onRename = { a, t -> scope.launch { repo.rename(a.id, t) } },
-                                    onDelete = { a -> scope.launch { repo.delete(a.id) } },
-                                    onFavoriteBatch = { ids, fav ->
-                                        scope.launch { repo.setFavoriteBatch(ids, fav) }
-                                    },
-                                    onDeleteBatch = { ids -> scope.launch { repo.deleteBatch(ids) } }
+                                    onDelete = { a -> scope.launch { repo.delete(a.id) } }
                                 )
                             }
 
