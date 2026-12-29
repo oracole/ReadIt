@@ -47,6 +47,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -245,6 +247,16 @@ fun DefinitionSheet(
             target != SheetValue.Hidden || atTop.value
         }
     )
+    // 入场期间高度变化用 snap，不跑弹簧。卡片内容高度连续变化会让 M3 的
+    // Expanded 锚点每帧变化，上滑 tween 被反复重启，看起来先露头再粘连蠕动。
+    // 等弹层真正展开完成（currentValue 到 Expanded）后再恢复 cardGrowSpec，
+    // 后续展开 chip 之类的高度变化仍用原弹簧。
+    var sheetExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(sheetState) {
+        snapshotFlow { sheetState.currentValue }
+            .first { it == SheetValue.Expanded }
+        sheetExpanded = true
+    }
     // 内容可滚动且已滑到顶时，先吃掉一小段向下拖动（约 56dp），超过阈值才把剩余拖动交给弹窗下移，
     // 避免长内容滑到顶后手指稍微下滑就把整张词卡拖下去。
     val pullThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
@@ -307,8 +319,10 @@ fun DefinitionSheet(
                 Modifier
                     .fillMaxWidth()
                     .scale(0.96f + 0.04f * appear)
-                    // 变高用原版弹簧，变矮直接跟随内层，见 cardGrowSpec
-                    .animateContentSize(animationSpec = cardGrowSpec)
+                    // 展开前高度变化直接跳变，展开后才用弹簧，见 cardGrowSpec
+                    .animateContentSize(
+                        animationSpec = if (sheetExpanded) cardGrowSpec else snap()
+                    )
                     .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
             ) {
             // ---- 词头 ----

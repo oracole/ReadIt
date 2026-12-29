@@ -10,6 +10,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.indication
@@ -257,133 +258,145 @@ fun VocabDetailScreen(
 
             // ---- 问 AI ----
             Spacer(Modifier.height(24.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                Text("问 AI", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            }
-            Spacer(Modifier.height(10.dp))
-            AskPanel(
-                input = askInput,
-                onInput = { askInput = it },
-                asking = asking,
-                onPreset = { runAsk(it) },
-                onSend = {
-                    if (askInput.isNotBlank() && !asking) {
-                        runAsk(askInput)
-                        askInput = ""
-                    }
-                }
-            )
-
-            // 历史：默认全部折叠，点一下展开，长按删除
-            // 存的是渲染后的纯文本，所以直接显示，不用再走一遍结构化组件
-            if (asking || asks.isNotEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                AnimatedVisibility(
-                    visible = asking,
-                    enter = fadeIn(tween(180)) + expandVertically(tween(220)),
-                    exit = fadeOut(tween(140)) + shrinkVertically(tween(200))
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f), RoundedCornerShape(20.dp))
+                    .padding(start = 12.dp, top = 16.dp, end = 12.dp, bottom = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        Modifier.padding(top = 12.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(
-                            Modifier.size(13.dp), strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "思考中…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text("问 AI", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
-                asks.forEach { rec ->
-                    // 按记录 id 做 key：新问答插到最前时，折叠/展开动画状态跟着记录走
-                    key(rec.id) {
-                        val open = expandedAsk == rec.id
-                        val arrowRotation by animateFloatAsState(
-                            targetValue = if (open) 180f else 0f,
-                            animationSpec = tween(durationMillis = 240),
-                            label = "askArrow"
-                        )
-                        val titlePresses = remember { MutableInteractionSource() }
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth()
-                                    .combinedClickable(
-                                        interactionSource = titlePresses,
-                                        indication = null,
-                                        role = Role.Button,
-                                        onClickLabel = if (open) "收起回答" else "展开回答",
-                                        onClick = { expandedAsk = if (open) null else rec.id },
-                                        onLongClickLabel = "删除记录",
-                                        onLongClick = { pendingDeleteAsk = rec }
-                                    )
-                                    .padding(vertical = 7.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .indication(titlePresses, ripple(color = MaterialTheme.colorScheme.onSurfaceVariant))
-                                    // 在涟漪内部为时钟和展开箭头保留相同的安全边距。
-                                    .heightIn(min = 35.dp)
-                                    .padding(horizontal = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Outlined.Schedule, null, Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    rec.question,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = if (open) 3 else 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    // 标题从 1 行变 3 行时跟着内容区一起平滑变高，避免瞬间跳一下
-                                    modifier = Modifier.weight(1f).animateContentSize(tween(260))
-                                )
-                                Icon(
-                                    Icons.Filled.ExpandMore,
-                                    null,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .rotate(arrowRotation),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                Spacer(Modifier.height(12.dp))
+                AskPanel(
+                    input = askInput,
+                    onInput = { askInput = it },
+                    asking = asking,
+                    onPreset = { runAsk(it) },
+                    onSend = {
+                        if (askInput.isNotBlank() && !asking) {
+                            runAsk(askInput)
+                            askInput = ""
+                        }
+                    }
+                )
+
+                // 只在有问答内容时显示卡片内部的分隔线。
+                if (asking || asks.isNotEmpty()) {
+                    val historyInset = 9.dp
+                    val historyIconSize = 20.dp
+                    val historySpacing = Arrangement.spacedBy(8.dp)
+                    Spacer(Modifier.height(4.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    AnimatedVisibility(
+                        visible = asking,
+                        enter = fadeIn(tween(180)) + expandVertically(tween(220)),
+                        exit = fadeOut(tween(140)) + shrinkVertically(tween(200))
+                    ) {
+                        Row(
+                            Modifier.padding(start = historyInset, top = 12.dp, end = historyInset, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = historySpacing
+                        ) {
+                            Box(Modifier.width(historyIconSize), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    Modifier.size(13.dp), strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            AnimatedVisibility(
-                                visible = open,
-                                enter = expandVertically(tween(260)) + fadeIn(tween(220)),
-                                exit = shrinkVertically(tween(220)) + fadeOut(tween(160))
-                            ) {
-                                // 正文只接收长按删除，不参与标题的点击和涟漪。
-                                Column(
-                                    Modifier.fillMaxWidth()
-                                        .pointerInput(rec) {
-                                            detectTapGestures(onLongPress = { pendingDeleteAsk = rec })
-                                        }
-                                        .semantics {
-                                            onLongClick(label = "删除记录") {
-                                                pendingDeleteAsk = rec
-                                                true
-                                            }
-                                        }
-                                        .padding(start = 28.dp, bottom = 8.dp)
+                            Text(
+                                "思考中…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    asks.forEach { rec ->
+                        // 按记录 id 做 key：新问答插到最前时，折叠/展开动画状态跟着记录走
+                        key(rec.id) {
+                            val open = expandedAsk == rec.id
+                            val arrowRotation by animateFloatAsState(
+                                targetValue = if (open) 180f else 0f,
+                                animationSpec = tween(durationMillis = 240),
+                                label = "askArrow"
+                            )
+                            val titlePresses = remember { MutableInteractionSource() }
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .combinedClickable(
+                                            interactionSource = titlePresses,
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClickLabel = if (open) "收起回答" else "展开回答",
+                                            onClick = { expandedAsk = if (open) null else rec.id },
+                                            onLongClickLabel = "删除记录",
+                                            onLongClick = { pendingDeleteAsk = rec }
+                                        )
+                                        .padding(vertical = 7.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .indication(titlePresses, ripple(color = MaterialTheme.colorScheme.onSurfaceVariant))
+                                        // 在涟漪内部为时钟和展开箭头保留相同的安全边距。
+                                        .heightIn(min = 35.dp)
+                                        .padding(horizontal = historyInset),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = historySpacing
                                 ) {
+                                    Icon(Icons.Outlined.Schedule, null, Modifier.size(historyIconSize),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
-                                        rec.answer,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        lineHeight = 24.sp
+                                        rec.question,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = if (open) 3 else 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        // 标题从 1 行变 3 行时跟着内容区一起平滑变高，避免瞬间跳一下
+                                        modifier = Modifier.weight(1f).animateContentSize(tween(260))
                                     )
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        "长按可删除",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    Icon(
+                                        Icons.Filled.ExpandMore,
+                                        null,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .rotate(arrowRotation),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                AnimatedVisibility(
+                                    visible = open,
+                                    enter = expandVertically(tween(260)) + fadeIn(tween(220)),
+                                    exit = shrinkVertically(tween(220)) + fadeOut(tween(160))
+                                ) {
+                                    // 正文只接收长按删除，不参与标题的点击和涟漪。
+                                    Column(
+                                        Modifier.fillMaxWidth()
+                                            .pointerInput(rec) {
+                                                detectTapGestures(onLongPress = { pendingDeleteAsk = rec })
+                                            }
+                                            .semantics {
+                                                onLongClick(label = "删除记录") {
+                                                    pendingDeleteAsk = rec
+                                                    true
+                                                }
+                                            }
+                                            .padding(start = 28.dp, bottom = 8.dp)
+                                    ) {
+                                        Text(
+                                            rec.answer,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            lineHeight = 24.sp
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            "长按可删除",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -392,9 +405,7 @@ fun VocabDetailScreen(
             }
 
             // 状态
-            Spacer(Modifier.height(24.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("状态", style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -552,7 +563,7 @@ private fun AskPanel(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = CircleShape,
-        color = colors.surfaceContainer
+        color = colors.background
     ) {
         Row(
             modifier = Modifier.padding(end = 2.dp),

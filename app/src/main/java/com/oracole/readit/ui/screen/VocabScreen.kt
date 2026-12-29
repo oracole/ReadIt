@@ -36,7 +36,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -57,12 +56,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.oracole.readit.ui.theme.Motion
 import com.oracole.readit.data.VocabItem
@@ -534,6 +537,7 @@ fun VocabScreen(
                                 item = v,
                                 selecting = selecting,
                                 selected = selected.contains(v.id),
+                                compactMark = currentFilter == Filter.ALL,
                                 onClick = {
                                     if (selecting) {
                                         // 用 removeAll，不是 remove。
@@ -614,6 +618,7 @@ private fun VocabRow(
     item: VocabItem,
     selecting: Boolean,
     selected: Boolean,
+    compactMark: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleKnown: () -> Unit
@@ -659,14 +664,14 @@ private fun VocabRow(
                 )
             }
             if (!selecting) {
-                KnownAction(item.isKnown, onToggleKnown)
+                KnownAction(item.isKnown, compactMark, onToggleKnown)
             }
         }
     }
 }
 
 @Composable
-private fun KnownAction(known: Boolean, onToggle: () -> Unit) {
+private fun KnownAction(known: Boolean, compactMark: Boolean, onToggle: () -> Unit) {
     val scope = rememberCoroutineScope()
     val progress = remember(known) { Animatable(if (known) 1f else 0f) }
     var pending by remember(known) { mutableStateOf(false) }
@@ -674,11 +679,18 @@ private fun KnownAction(known: Boolean, onToggle: () -> Unit) {
     val latestKnown by rememberUpdatedState(known)
     val fraction = progress.value
     val outlineScale = 0.89f
+    val checkWidth = 18.dp * fraction
+    // 「全部」里只为对勾和间隔加宽，保持「标熟」与「熟词」两侧留白一致。
+    val outlineWidth = if (compactMark) {
+        54.33.dp * outlineScale + checkWidth
+    } else {
+        (54.33.dp + 21.78.dp * fraction) * outlineScale + 4.dp
+    }
+    val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val color = lerp(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onSurfaceVariant, fraction)
     val presses = remember { MutableInteractionSource() }
     Row(
-        // 占位加宽 2dp 后右移补偿 1dp，保持按钮中心不变。
-        modifier = Modifier.offset(x = 7.dp)
+        modifier = Modifier
             .clickable(
                 interactionSource = presses, indication = null,
                 role = Role.Button, onClickLabel = if (known) "退回生词" else "标为熟词"
@@ -704,15 +716,20 @@ private fun KnownAction(known: Boolean, onToggle: () -> Unit) {
                 }
             }
             .sizeIn(minWidth = 77.dp, minHeight = 48.dp)
-            .wrapContentSize()
-            .scale(0.95f)
+            // 按钮随对勾向内展开，缩放也锚定行尾，始终沿用词汇行的对称边距。
+            .wrapContentSize(Alignment.CenterEnd)
+            .graphicsLayer {
+                scaleX = 0.95f
+                scaleY = 0.95f
+                transformOrigin = TransformOrigin(if (isLtr) 1f else 0f, 0.5f)
+            }
             .clip(RoundedCornerShape(12.1.dp * outlineScale))
             .background(color.copy(alpha = 0.13f))
             .indication(presses, ripple(color = if (known) MaterialTheme.colorScheme.onSurfaceVariant
                 else MaterialTheme.colorScheme.primary))
             // 浅底与涟漪共用轮廓，随对勾动画一起变宽。
             .sizeIn(
-                minWidth = (54.33.dp + 21.78.dp * fraction) * outlineScale + 4.dp,
+                minWidth = outlineWidth,
                 minHeight = 39.16.dp * outlineScale
             )
             .padding(horizontal = 7.dp, vertical = 4.dp),
@@ -720,7 +737,7 @@ private fun KnownAction(known: Boolean, onToggle: () -> Unit) {
         horizontalArrangement = Arrangement.Center
     ) {
         if (fraction > 0f) {
-            Box(Modifier.width(18.dp * fraction), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.width(checkWidth), contentAlignment = Alignment.CenterStart) {
                 Canvas(Modifier.requiredSize(14.dp)) {
                     val start = Offset(size.width * .16f, size.height * .51f)
                     val bend = Offset(size.width * .41f, size.height * .75f)
